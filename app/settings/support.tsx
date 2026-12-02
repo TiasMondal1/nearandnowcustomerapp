@@ -43,7 +43,7 @@ const FAQS: readonly { q: string; a: string }[] = [
   {
     // C35: matches the checkout copy — one story about cancellation across the app.
     q: "Can I cancel an order?",
-    a: "Orders can be cancelled until the store accepts them. After that, contact support and we'll help.",
+    a: "Orders can be cancelled until a rider is assigned. After that, contact support and we'll help.",
   },
   {
     q: "Why was my order split?",

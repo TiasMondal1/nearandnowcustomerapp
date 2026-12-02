@@ -162,11 +162,15 @@ export default function OrderDetailScreen() {
   }, []);
 
   const status = order?.order_status ?? "";
+  // Every stage before a rider has the order.
+  const CANCELLABLE_STATUSES = ["pending_at_store", "store_accepted", "preparing_order", "ready_for_pickup"];
 
   // ─── Cancel (2026-10-27) ────────────────────────────────────────────────────
-  // Checkout tells customers "Orders can be cancelled until the store accepts
-  // them", but no screen offered it. Shown only while the order still waits
-  // for its store (pending_at_store); the backend refunds whatever was paid.
+  // Rule (2026-12-02): an order can be cancelled until a rider is assigned.
+  // It was "until the store accepts", but a store accepts within seconds and
+  // the order moves straight to ready_for_pickup, so the button vanished
+  // almost as soon as the order was placed. The server enforces the same
+  // rule and refunds whatever was paid.
   const runCancel = useCallback(async () => {
     if (!orderId || cancelInFlight.current) return;
     cancelInFlight.current = true;
@@ -194,7 +198,7 @@ export default function OrderDetailScreen() {
 
   const handleCancel = useCallback(() => {
     if (cancelInFlight.current) return;
-    Alert.alert("Cancel this order?", "The store hasn't accepted it yet. Anything you paid will be refunded.", [
+    Alert.alert("Cancel this order?", "No rider has been assigned yet. Anything you paid will be refunded.", [
       { text: "Keep order", style: "cancel" },
       { text: "Cancel order", style: "destructive", onPress: () => void runCancel() },
     ]);
@@ -502,7 +506,7 @@ export default function OrderDetailScreen() {
             </PressableScale>
           ) : null}
 
-          {status === "pending_at_store" ? (
+          {CANCELLABLE_STATUSES.includes(status) ? (
             <PrimaryButton
               size="sm"
               variant="danger"
@@ -512,7 +516,7 @@ export default function OrderDetailScreen() {
               disabled={cancelling || payDisabled}
               onPress={handleCancel}
               style={styles.cancelButton}
-              accessibilityLabel="Cancel order. Available until the store accepts it"
+              accessibilityLabel="Cancel order. Available until a rider is assigned"
             />
           ) : null}
         </View>

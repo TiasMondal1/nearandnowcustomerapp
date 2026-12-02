@@ -94,7 +94,7 @@ const PHONE_LENGTH = 10;
 const GSTIN_LENGTH = 15;
 const OFFLINE_HELPER = "Connect to the internet to place your order";
 /** C35 — the same sentence the support FAQ uses, so the two surfaces no longer contradict each other. */
-const POLICY_COPY = "Orders can be cancelled until the store accepts them. After that, contact support and we'll help.";
+const POLICY_COPY = "Orders can be cancelled until a rider is assigned. After that, contact support and we'll help.";
 /** A line that vanished within this window of the last USER mutation is a removal the user made (→ Undo toast). */
 const REMOVE_TOAST_WINDOW_MS = 1500;
 /** "Clear cart" toasts itself; the per-line diff stays quiet for this long after it. */
