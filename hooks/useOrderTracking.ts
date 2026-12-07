@@ -9,7 +9,6 @@ import { buildSyntheticTracking } from '../lib/dev/syntheticTracking';
 import { getDevFlag, subscribeDevFlags, useDevFlag } from '../lib/devFlags';
 import { feedback } from '../lib/feedback';
 import { getIsOnline } from '../lib/network';
-import { supabase } from '../lib/supabase';
 import {
   type DriverLocation,
   type TrackingFullResponse,
@@ -30,8 +29,6 @@ const SLOW_POLL_MS = 10_000;
 const DRIVER_POLL_MS = 5_000;
 /** Every tracking request: a stalled call must never outlive the poll cadence (CONTRACTS §2.4). */
 const REQUEST_TIMEOUT_MS = 8_000;
-/** How long the realtime "auto refreshing" flag stays on after an event lands. */
-const AUTO_REFRESH_FLASH_MS = 600;
 const FAST_POLL_STATUSES: readonly string[] = ['order_picked_up', 'in_transit'];
 
 export interface UseOrderTrackingResult {
@@ -40,8 +37,6 @@ export interface UseOrderTrackingResult {
   driverLocations: Record<string, DriverLocation>;
   loading: boolean;
   error: string | null;
-  /** True briefly when a realtime event lands (used to flash a refresh indicator). */
-  autoRefreshing: boolean;
   refresh: () => Promise<void>;
   /** `Date.now()` of the last SUCCESSFUL poll — changes on every poll even when the snapshot did not (LivePill pulses once per update). */
   lastUpdatedAt: number | null;
@@ -113,12 +108,9 @@ function isAppActive(state: AppStateStatus | null | undefined): boolean {
  *      background or the route is not focused (a pushed support / rate screen) and restarted (after one immediate
  *      refresh) on resume / refocus, and paused — no requests at all — while offline (`useRefetchOnReconnect` fires
  *      one refresh when the network comes back).
- *   2. One Supabase realtime channel: `order_status_history` INSERTs. The two old channels on the order rows
- *      (customer-order and per-store-order tables) are gone — their RLS policies gate on `auth.uid()`, which is NULL
- *      under this app's phone-OTP JWT, so they could never fire (MAP §7.17). Every payment-status transition
- *      (payment.authorized / .failed, refund.processed, captured → paid) only touches the order / payment rows, never
- *      `order_status_history`, so it can NEVER arrive via realtime — the poll above is what keeps payment status
- *      current, which is why it is never throttled back on a "connected" channel.
+ *   2. No realtime channels. This app has no Supabase sign-in, so RLS lets no order row reach it over realtime. The
+ *      last one, `order_status_history` INSERTs, relied on a policy that let anyone read every order's history; that
+ *      policy is dropped (B9, near-and-now docs/bug-register-2026-12.md) and the poll above carries every change.
  *   3. Driver location: a 5 s poll of `/api/tracking/orders/:id/driver-locations`, run ONLY while a rider is assigned
  *      (`driverIds.length > 0`) and stopped under the same background / offline / unfocused gates. No realtime
  *      channel: `driver_locations` is service-role-only, so an anon-key channel never delivers (B2).
@@ -134,7 +126,6 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
   const [driverLocations, setDriverLocations] = useState<Record<string, DriverLocation>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [autoRefreshing, setAutoRefreshing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   // State twin of AppState for render/effects (the listener below keeps it current).
   const [appActive, setAppActive] = useState(() => isAppActive(AppState.currentState));
@@ -159,7 +150,6 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
   const refreshRef = useRef<() => Promise<void>>(async () => {});
   // When the synthetic mode was entered — the fake ETA counts down from here.
   const syntheticStartedAtRef = useRef(Date.now());
-  const autoRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -302,42 +292,9 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
     });
   }, [orderId, refresh]);
 
-  // ── Realtime: order_status_history INSERTs (the only channel RLS lets through — MAP §7.17). Not in synthetic / terminal. ──
-  useEffect(() => {
-    if (!orderId || terminal || synthetic) return;
-
-    const channel = supabase
-      .channel(`order-tracking-${orderId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'order_status_history',
-          filter: `customer_order_id=eq.${orderId}`,
-        },
-        () => {
-          setAutoRefreshing(true);
-          refresh().finally(() => {
-            if (autoRefreshTimerRef.current) clearTimeout(autoRefreshTimerRef.current);
-            autoRefreshTimerRef.current = setTimeout(() => setAutoRefreshing(false), AUTO_REFRESH_FLASH_MS);
-          });
-        },
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-      if (autoRefreshTimerRef.current) {
-        clearTimeout(autoRefreshTimerRef.current);
-        autoRefreshTimerRef.current = null;
-      }
-    };
-  }, [orderId, terminal, synthetic, refresh]);
-
   // Driver ids currently assigned to this order — a stable joined string (not `data` itself) as the effect
-  // dependency below, so the realtime channel only re-subscribes when the set of assigned drivers changes
-  // (e.g. reassignment), not on every order refetch — same pattern as the website's useOrderTrackingRealtime.ts.
+  // dependency below, so the location poll only restarts when the set of assigned drivers changes
+  // (e.g. reassignment), not on every order refetch.
   const driverIds = useMemo(() => {
     const ids = (data?.order?.store_orders || [])
       .map((so) => so.delivery_partner_id)
@@ -386,5 +343,5 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
     };
   }, [orderId, driverIdsKey, terminal, synthetic, pollsAsleep]);
 
-  return { data, driverLocations, loading, error, autoRefreshing, refresh, lastUpdatedAt, paused };
+  return { data, driverLocations, loading, error, refresh, lastUpdatedAt, paused };
 }
