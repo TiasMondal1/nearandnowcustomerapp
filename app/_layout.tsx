@@ -10,7 +10,7 @@ import {
   useFonts,
 } from "@expo-google-fonts/plus-jakarta-sans";
 import * as Sentry from "@sentry/react-native";
-import { Stack, useRouter } from "expo-router";
+import { Stack, useNavigationContainerRef, useRouter } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +53,10 @@ import { isSupabaseConfigured } from "../lib/supabase";
 // lib/appExtra — the one sanctioned cast of `extra`). Empty DSN → `enabled: false`, harmless. Dev builds never report.
 // Project near-now/react-native (EU region), DSN set in .env and the EAS production env on 2026-11-15.
 const SENTRY_DSN = process.env.EXPO_PUBLIC_SENTRY_DSN || getAppExtra().sentryDsn || "";
+// Screen names on every event (navigation breadcrumbs + route-change spans). Without it a crash shows only native
+// frames and no screen: the OTP-time crash (B3, near-and-now docs/bug-register-2026-12.md) could not be placed.
+// Registered with the router's navigation container in AppShell.
+const sentryNavigation = Sentry.reactNavigationIntegration({ enableTimeToInitialDisplay: false });
 Sentry.init({
   dsn: SENTRY_DSN,
   enabled: !!SENTRY_DSN && !__DEV__,
@@ -68,6 +72,7 @@ Sentry.init({
   replaysSessionSampleRate: 0.1,
   replaysOnErrorSampleRate: 1.0,
   integrations: [
+    sentryNavigation,
     Sentry.mobileReplayIntegration({ maskAllText: true, maskAllImages: true, maskAllVectors: true }),
     // In-app "send feedback" form. It only opens when code calls Sentry.showFeedbackWidget().
     Sentry.feedbackIntegration(),
@@ -179,6 +184,10 @@ function AppShell() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const navReady = useNavReady();
+  const navigationRef = useNavigationContainerRef();
+  useEffect(() => {
+    if (navigationRef) sentryNavigation.registerNavigationContainer(navigationRef);
+  }, [navigationRef]);
   // The same reduced-motion source every primitive uses (OS toggle + the Onyx dev flags), not reanimated's
   // startup-only `useReducedMotion()` (W3 R6-12 / R4-11).
   const reduced = useMotionReduced();

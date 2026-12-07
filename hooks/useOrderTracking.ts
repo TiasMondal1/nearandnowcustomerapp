@@ -23,8 +23,11 @@ import { useRefetchOnReconnect } from './useRefetchOnReconnect';
 const FAST_POLL_MS = 5_000;
 /** Status poll while the order waits on the store (pending / preparing / collecting). */
 const SLOW_POLL_MS = 10_000;
-/** Driver-location poll — only while a rider is assigned and the realtime channel is not confirmed. */
-const DRIVER_POLL_MS = 2_000;
+/**
+ * Driver-location poll, only while a rider is assigned. The rider app sends a fix every 10–15 s while
+ * moving, so 5 s keeps the marker within one fix of live without 30 requests a minute.
+ */
+const DRIVER_POLL_MS = 5_000;
 /** Every tracking request: a stalled call must never outlive the poll cadence (CONTRACTS §2.4). */
 const REQUEST_TIMEOUT_MS = 8_000;
 /** How long the realtime "auto refreshing" flag stays on after an event lands. */
@@ -116,9 +119,9 @@ function isAppActive(state: AppStateStatus | null | undefined): boolean {
  *      (payment.authorized / .failed, refund.processed, captured → paid) only touches the order / payment rows, never
  *      `order_status_history`, so it can NEVER arrive via realtime — the poll above is what keeps payment status
  *      current, which is why it is never throttled back on a "connected" channel.
- *   3. Driver location: a `driver_locations` realtime channel plus a 2 s fallback poll whose interval is cleared once
- *      the channel is confirmed `SUBSCRIBED` (re-armed if it drops) — both created ONLY while a rider is assigned
- *      (`driverIds.length > 0`) and torn down under the same background / offline / unfocused gates.
+ *   3. Driver location: a 5 s poll of `/api/tracking/orders/:id/driver-locations`, run ONLY while a rider is assigned
+ *      (`driverIds.length > 0`) and stopped under the same background / offline / unfocused gates. No realtime
+ *      channel: `driver_locations` is service-role-only, so an anon-key channel never delivers (B2).
  *
  * `setData` runs only when `snapshotKey` changes; `lastUpdatedAt` changes on every successful poll.
  * Synthetic seam: while `Dev_Tracking_inhibit_SyntheticStatus !== 'off'`, `refresh()` resolves
@@ -349,21 +352,19 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
     setDriverLocations({});
   }, [driverIdsKey, synthetic]);
 
-  // ── Driver location: realtime channel + 2 s fallback poll, ONLY with a rider, never on terminal / background / offline / unfocused ──
-  // `driver_locations` has a broad anon-key-reachable RLS read policy (unlike the order-row tables), so the
-  // channel works here exactly as on the web; the fallback interval is CLEARED once the channel reports SUBSCRIBED
-  // and re-armed if it drops (CLOSED / CHANNEL_ERROR / TIMED_OUT) — it never ticks for the whole ride.
+  // ── Driver location: a poll, ONLY with a rider, never on terminal / background / offline / unfocused ──
+  // There is no realtime channel here. `driver_locations` is readable only by the service role, so a
+  // postgres_changes channel opened with this app's anon key reports SUBSCRIBED but never delivers a row.
+  // The old code trusted SUBSCRIBED and stopped polling, so the rider marker froze after the first fetch
+  // (B2, near-and-now docs/bug-register-2026-12.md). The backend endpoint checks the order belongs to the customer.
   useEffect(() => {
     if (!orderId || terminal || synthetic || pollsAsleep || driverIdsKey === '') return;
 
     let cancelled = false;
-    let realtimeHealthy = false;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
-
-    // One request at a time: the tick is every 2 s but a request may take 8 s, and they used to stack up.
+    // One request at a time: a request may take up to 8 s, longer than the tick.
     let polling = false;
     const poll = async () => {
-      if (realtimeHealthy || polling) return;
+      if (polling) return;
       polling = true;
       let next: Record<string, DriverLocation>;
       try {
@@ -376,58 +377,12 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
         setDriverLocations((prev) => mergeDriverLocations(prev, next));
       }
     };
-    const armPoll = () => {
-      if (cancelled || pollTimer) return;
-      pollTimer = setInterval(poll, DRIVER_POLL_MS);
-    };
-    const disarmPoll = () => {
-      if (!pollTimer) return;
-      clearInterval(pollTimer);
-      pollTimer = null;
-    };
 
-    // One immediate fetch — the channel's subscribe() callback has not resolved yet, so realtimeHealthy is false.
     poll();
-
-    const channel = supabase
-      .channel(`driver-locations-${orderId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'driver_locations',
-          filter: `delivery_partner_id=in.(${driverIdsKey})`,
-        },
-        (payload) => {
-          const row = payload.new as {
-            delivery_partner_id?: string;
-            latitude?: number;
-            longitude?: number;
-            updated_at?: string;
-          };
-          const id = row?.delivery_partner_id;
-          if (!id || row.latitude == null || row.longitude == null) return;
-          const point: DriverLocation = {
-            latitude: row.latitude,
-            longitude: row.longitude,
-            updated_at: row.updated_at || new Date().toISOString(),
-          };
-          setDriverLocations((prev) => mergeDriverLocations(prev, { [id]: point }));
-        },
-      )
-      .subscribe((state) => {
-        if (cancelled) return;
-        realtimeHealthy = state === 'SUBSCRIBED';
-        if (realtimeHealthy) disarmPoll();
-        else armPoll();
-      });
-
-    armPoll();
+    const pollTimer = setInterval(poll, DRIVER_POLL_MS);
     return () => {
       cancelled = true;
-      disarmPoll();
-      supabase.removeChannel(channel);
+      clearInterval(pollTimer);
     };
   }, [orderId, driverIdsKey, terminal, synthetic, pollsAsleep]);
 
