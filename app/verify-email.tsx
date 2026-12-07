@@ -7,8 +7,6 @@ import { router, useLocalSearchParams } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Image,
-  KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -17,7 +15,7 @@ import {
   type TextInputKeyPressEventData,
 } from "react-native";
 
-import { notify, PressableScale, PrimaryButton, Screen } from "../components/ui";
+import { notify, PressableScale, PrimaryButton, Screen, KeyboardAvoider } from "../components/ui";
 import { C } from "../constants/colors";
 import { border, fontFamily, motion, radius, space, text } from "../constants/ui";
 import { useAuth } from "../context/AuthContext";
@@ -119,11 +117,7 @@ export default function VerifyEmailScreen() {
 
   return (
     <Screen bg={C.card}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 80 : 0}
-      >
+      <KeyboardAvoider style={styles.flex} iosOffset={80}>
         <View style={styles.container}>
           <View style={styles.logoSection}>
             <Image
@@ -216,7 +210,7 @@ export default function VerifyEmailScreen() {
             </Text>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Screen>
   );
 }

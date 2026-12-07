@@ -252,6 +252,34 @@ function markTransportError<E>(error: E): E {
   return error;
 }
 
+/**
+ * What the server said about a failed request, kept on the thrown Error: the HTTP status and the body's `code`
+ * (e.g. 'PRICE_CHANGED', 'ORDER_IN_PROGRESS'). Callers used to see only the message, so a failure the app could
+ * have handled (refresh the prices and say so) ended in the generic "Order failed" alert.
+ */
+const apiErrorInfo = new WeakMap<object, { status: number; code?: string }>();
+
+function apiError(message: string, status: number, code: unknown): Error {
+  const error = new Error(message);
+  apiErrorInfo.set(error, { status, code: typeof code === 'string' ? code : undefined });
+  return error;
+}
+
+/** The server's error code for an error thrown by apiFetch, if it sent one. */
+export function getApiErrorCode(error: unknown): string | undefined {
+  return error && typeof error === 'object' ? apiErrorInfo.get(error)?.code : undefined;
+}
+
+/** The HTTP status for an error thrown by apiFetch on a failed response; undefined for offline/timeout. */
+export function getApiErrorStatus(error: unknown): number | undefined {
+  return error && typeof error === 'object' ? apiErrorInfo.get(error)?.status : undefined;
+}
+
+/** The request went out and no answer came back in time: the server may or may not have acted on it. */
+export function isTimeoutError(error: unknown): boolean {
+  return error instanceof Error && error.message === TIMEOUT_MESSAGE;
+}
+
 /** True for an error thrown by apiFetch itself (see markTransportError). */
 export function isTransportError(error: unknown): boolean {
   return !!error && typeof error === 'object' && transportErrors.has(error);
@@ -359,14 +387,14 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
         if (token && message.toLowerCase().includes('suspended')) {
           onSessionExpired?.();
         }
-        throw new Error(message);
+        throw apiError(message, status, body.code);
       } else if (status === 404) {
         throw new Error('Resource not found.');
       } else if (status >= 500) {
-        throw new Error(SERVER_ERROR_MESSAGE);
+        throw apiError(SERVER_ERROR_MESSAGE, status, body.code);
       }
 
-      throw new Error(message);
+      throw apiError(message, status, body.code);
     }
 
     return data as T;

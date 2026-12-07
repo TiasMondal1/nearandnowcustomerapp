@@ -4,7 +4,7 @@
 // Validation and save failures stay inline (errors map + shake + one error haptic + toast), no Alert.
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Keyboard, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
   AddressForm,
@@ -24,6 +24,7 @@ import {
   ScreenHeader,
   notify,
   useDockHeight,
+  KeyboardAvoider,
 } from "../../components/ui";
 import { C } from "../../constants/colors";
 import { fontFamily, layout, radius } from "../../constants/ui";
@@ -213,7 +214,7 @@ export default function AddAddressDetailsScreen(): React.JSX.Element {
   return (
     <Screen bg={C.card} edges={["top"]}>
       <ScreenHeader title="Add address" backFallbackHref={returnTo ?? "/(tabs)/home"} />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.flex}>
+      <KeyboardAvoider style={styles.flex}>
         <ScrollView
           contentContainerStyle={[styles.scroll, { paddingBottom: dockHeight + 16 }]}
           keyboardShouldPersistTaps="handled"
@@ -242,7 +243,7 @@ export default function AddAddressDetailsScreen(): React.JSX.Element {
             </Text>
           ) : null}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
 
       <BottomDock>
         <PrimaryButton size="lg" label="Save address" onPress={() => void handleSave()} loading={saving} />

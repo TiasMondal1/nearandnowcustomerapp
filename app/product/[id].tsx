@@ -53,6 +53,7 @@ import {
   useDockHeight,
   useMotionReduced,
   type IconName,
+  KeyboardAvoider,
 } from "../../components/ui";
 import { C } from "../../constants/colors";
 import { HIT_SLOP, fontFamily, header, motion, radius, text } from "../../constants/ui";
@@ -302,6 +303,8 @@ export default function ProductDetailsScreen() {
         }
       />
 
+      {/* The "type an amount" field is low on the page: the scroll area ends above the keyboard so it can be seen. */}
+      <KeyboardAvoider>
       <ScrollView
         showsVerticalScrollIndicator={false}
         // flexGrow lets the white sheet reach the dock when the description is short; the dock clearance is dynamic.
@@ -395,6 +398,7 @@ export default function ProductDetailsScreen() {
           ) : null}
         </View>
       </ScrollView>
+      </KeyboardAvoider>
 
       {/* Dock: full-width "Add to cart" (or the Stepper's own "Sold out" face) → Stepper + View-cart strip. The Stepper
           morphs its own width; the strip fades in beside it. */}

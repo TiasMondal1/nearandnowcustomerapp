@@ -3,9 +3,9 @@
 // request errors instead of Alerts, and a silent lg "Continue" (the OTP screen plays the result).
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useRef, useState } from "react";
-import { Image, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { Image, StyleSheet, Text, View } from "react-native";
 
-import { Input, PrimaryButton, Screen } from "../components/ui";
+import { Input, PrimaryButton, Screen, KeyboardAvoider } from "../components/ui";
 import { C } from "../constants/colors";
 import { fontFamily, space, text } from "../constants/ui";
 import { sendOTP } from "../lib/authService";
@@ -96,11 +96,7 @@ export default function PhoneScreen() {
 
   return (
     <Screen bg={C.card}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 80 : 0}
-      >
+      <KeyboardAvoider style={styles.flex} iosOffset={80}>
         <View style={styles.container}>
           {/* Logo */}
           <View style={styles.logoSection}>
@@ -192,7 +188,7 @@ export default function PhoneScreen() {
             </Text>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Screen>
   );
 }

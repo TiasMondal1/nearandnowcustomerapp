@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ORDER_STATUSES, TERMINAL_STATUSES } from '../constants/orderStatus';
 import type { CartItem } from '../context/CartContext';
-import { apiFetch } from './apiClient';
+import { apiFetch, getApiErrorCode, isTimeoutError, type ApiFetchOptions } from './apiClient';
 import { getDevFlag } from './devFlags';
 import { logSilentFailure } from './logSilentFailure';
 import { getMemoryHomeCache, type Product } from './productService';
@@ -387,7 +387,19 @@ type PlaceOrderResponse = {
 // (Previously this wrote directly to Supabase using the service-role key,
 // with no ownership check tying the order to the authenticated customer, and
 // with client-computed prices/totals trusted as-is.)
-export async function createOrder(input: CreateOrderInput): Promise<Order> {
+/** A key for one checkout attempt (see `createOrder`'s `idempotencyKey`). Letters, digits and '-' only. */
+export function newCheckoutKey(): string {
+  const rand = () => Math.random().toString(36).slice(2, 12);
+  return `co-${Date.now().toString(36)}-${rand()}${rand()}`;
+}
+
+/**
+ * `idempotencyKey` names this checkout attempt. The backend places at most one order per key
+ * (utils/orderPlacementGuard): a repeat with the same key waits for the first request and is answered with ITS
+ * order. That is what makes a timeout safe to retry: when no answer came back in time the server may still be
+ * placing the order, so the request is sent once more with the same key instead of telling the customer it failed.
+ */
+export async function createOrder(input: CreateOrderInput, opts?: { idempotencyKey?: string }): Promise<Order> {
   // Delivery instructions still don't have a dedicated column, so they stay
   // folded into the free-text `notes` field. GSTIN, receiver info, and now tip
   // (previously folded in here too) all have real columns on customer_orders
@@ -397,8 +409,10 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
 
   const [addressLine, ...addressRest] = input.delivery_address.split(',');
 
-  const order = await apiFetch<PlaceOrderResponse>('/api/orders/place', {
+  const key = opts?.idempotencyKey;
+  const request: ApiFetchOptions = {
     method: 'POST',
+    ...(key ? { headers: { 'Idempotency-Key': key } } : {}),
     body: JSON.stringify({
       user_id: input.user_id,
       customer_name: input.customer_name,
@@ -437,7 +451,18 @@ export async function createOrder(input: CreateOrderInput): Promise<Order> {
         longitude: input.delivery_longitude,
       },
     }),
-  });
+  };
+
+  let order: PlaceOrderResponse;
+  try {
+    order = await apiFetch<PlaceOrderResponse>('/api/orders/place', request);
+  } catch (err) {
+    // No answer in time, or the server says the first request is still running: ask again with the same key.
+    const retryable = !!key && (isTimeoutError(err) || getApiErrorCode(err) === 'ORDER_IN_PROGRESS');
+    if (!retryable) throw err;
+    logSilentFailure('[ORDER] place: no answer, asking again with the same key', err);
+    order = await apiFetch<PlaceOrderResponse>('/api/orders/place', request);
+  }
 
   const placedOrder: Order = {
     id: String(order.id),
@@ -488,7 +513,9 @@ export async function getOrderPaymentStatus(
     // order id's payment status was readable by anyone.
     // Pollers pass a short `timeoutMs` (order detail: 8 s cadence) so requests cannot pile up on a slow link.
     const data = await apiFetch<{ payment_status?: string; status?: string }>(
-      `/api/tracking/orders/${encodeURIComponent(orderId)}`,
+      // fields=status: the server answers with just these two columns (a backend that predates the parameter
+      // ignores it and sends the whole order, which reads the same here).
+      `/api/tracking/orders/${encodeURIComponent(orderId)}?fields=status`,
       { timeoutMs: opts?.timeoutMs },
     );
     if (!data) return null;
@@ -904,6 +931,8 @@ export async function refreshActiveOrders(userId: string): Promise<Order[]> {
   const gen = mirrorGen;
   const rows = await apiFetch<BackendCustomerOrder[]>(
     `/api/orders/customer/${encodeURIComponent(userId)}?active=true`,
+    // Under the 20 s cadence, so a slow answer is dropped before the next tick asks again (they used to overlap).
+    { timeoutMs: 15000 },
   );
   const inProgress = Array.isArray(rows) ? rows.map((row) => keepKnownItems(mapBackendOrder(row))) : [];
   const freshById = new Map(inProgress.map((o) => [o.id, o]));

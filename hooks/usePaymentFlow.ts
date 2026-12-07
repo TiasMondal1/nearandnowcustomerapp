@@ -68,6 +68,14 @@ const RECONCILE_INTERVAL_MS = 1_500;
  * the service's own "null = unknown" result.
  */
 const POLL_TIMEOUT_MS = 8_000;
+/**
+ * How long "Verifying…" waits for /api/payment/verify before handing over to the reconcile poll. It used to be
+ * apiFetch's 30 s default: one slow answer kept the customer on the overlay for half a minute and only then
+ * started the 10 s poll. The server goes on verifying after we stop waiting, and the poll reads its result.
+ */
+const VERIFY_TIMEOUT_MS = 12_000;
+/** After the customer closes the payment sheet: one quick look at the order before treating it as cancelled. */
+const CANCEL_CHECK_TIMEOUT_MS = 4_000;
 /** The "Setting up payment…" beat the dev seam shows before resolving. */
 const SIMULATED_PREPARING_MS = 600;
 
@@ -172,7 +180,11 @@ export function usePaymentFlow() {
       const deadline = Date.now() + RECONCILE_TIMEOUT_MS;
       while (Date.now() < deadline) {
         // 8 s ceiling per poll (CONTRACTS §2.4: "polls pass 8000").
-        const snapshot = await withTimeout(getOrderPaymentStatus(orderId), POLL_TIMEOUT_MS, null);
+        const snapshot = await withTimeout(
+          getOrderPaymentStatus(orderId, { timeoutMs: POLL_TIMEOUT_MS }),
+          POLL_TIMEOUT_MS,
+          null,
+        );
         if (snapshot?.payment_status === 'paid') {
           return { status: 'paid' };
         }
@@ -301,6 +313,19 @@ export function usePaymentFlow() {
         closeCheckout?.();
 
         if (gatewayResult.kind === 'cancelled') {
+          // "Closed" is not always "cancelled": with a UPI app or a bank page open, Back closes our sheet while
+          // the payment can still go through. Checkout voids a cancelled order, so look at the order once first;
+          // a payment that already landed is a success, not a cancellation.
+          setPhase('reconciling');
+          const snapshot = await withTimeout(
+            getOrderPaymentStatus(args.internalOrderId, { timeoutMs: CANCEL_CHECK_TIMEOUT_MS }),
+            CANCEL_CHECK_TIMEOUT_MS,
+            null,
+          );
+          if (snapshot?.payment_status === 'paid') {
+            invalidateOrders(args.userId ?? null);
+            return { status: 'paid' };
+          }
           return { status: 'pending', reason: 'cancelled' };
         }
         if (gatewayResult.kind === 'failed') {
@@ -318,12 +343,15 @@ export function usePaymentFlow() {
         const verifyHold = getDevFlag('Dev_Payment_inhibit_OverlayDelayMs');
         if (verifyHold > 0) await sleep(verifyHold);
         try {
-          await verifyPayment({
-            paymentId: gatewayResult.razorpay_payment_id,
-            razorpayOrderId: gatewayResult.razorpay_order_id,
-            signature: gatewayResult.razorpay_signature,
-            internalOrderId: args.internalOrderId,
-          });
+          await verifyPayment(
+            {
+              paymentId: gatewayResult.razorpay_payment_id,
+              razorpayOrderId: gatewayResult.razorpay_order_id,
+              signature: gatewayResult.razorpay_signature,
+              internalOrderId: args.internalOrderId,
+            },
+            { timeoutMs: VERIFY_TIMEOUT_MS },
+          );
           // payment_status changed server-side: drop the 10 s / 20 s memory
           // entries so Orders / Home / confirmation read it fresh.
           invalidateOrders(args.userId ?? null);

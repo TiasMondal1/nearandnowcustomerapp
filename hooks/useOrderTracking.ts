@@ -81,15 +81,19 @@ function mergeDriverLocations(
   next: Record<string, DriverLocation>,
 ): Record<string, DriverLocation> {
   let changed = false;
+  let merged: Record<string, DriverLocation> | null = null;
   for (const id of Object.keys(next)) {
     const a = prev[id];
     const b = next[id];
+    // An answer older than what is on screen (a slow request overtaken by a later one, or by the realtime
+    // channel) is dropped: the rider marker must never jump back along the route.
+    if (a && Date.parse(b.updated_at) < Date.parse(a.updated_at)) continue;
     if (!a || a.latitude !== b.latitude || a.longitude !== b.longitude || a.updated_at !== b.updated_at) {
       changed = true;
-      break;
+      (merged ??= { ...prev })[id] = b;
     }
   }
-  return changed ? { ...prev, ...next } : prev;
+  return changed && merged ? merged : prev;
 }
 
 function isAppActive(state: AppStateStatus | null | undefined): boolean {
@@ -356,9 +360,17 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
     let realtimeHealthy = false;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
 
+    // One request at a time: the tick is every 2 s but a request may take 8 s, and they used to stack up.
+    let polling = false;
     const poll = async () => {
-      if (realtimeHealthy) return;
-      const next = await fetchDriverLocations(orderId, { timeoutMs: REQUEST_TIMEOUT_MS });
+      if (realtimeHealthy || polling) return;
+      polling = true;
+      let next: Record<string, DriverLocation>;
+      try {
+        next = await fetchDriverLocations(orderId, { timeoutMs: REQUEST_TIMEOUT_MS });
+      } finally {
+        polling = false;
+      }
       if (cancelled) return;
       if (Object.keys(next).length > 0) {
         setDriverLocations((prev) => mergeDriverLocations(prev, next));

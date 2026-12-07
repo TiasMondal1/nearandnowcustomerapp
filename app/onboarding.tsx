@@ -5,9 +5,9 @@
 // Step transitions use Collapsible instead of the old global layout-animation calls. (2026-10-03)
 import { router } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
-import { Image, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Keyboard, Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 
-import { Chip, Collapsible, Divider, Input, PrimaryButton, Screen, notify } from "../components/ui";
+import { Chip, Collapsible, Divider, Input, PrimaryButton, Screen, notify, KeyboardAvoider } from "../components/ui";
 import { C } from "../constants/colors";
 import { fontFamily, layout, radius } from "../constants/ui";
 import { useAuth } from "../context/AuthContext";
@@ -203,11 +203,7 @@ export default function OnboardingScreen(): React.JSX.Element {
 
   return (
     <Screen bg={C.card}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 80 : 0}
-      >
+      <KeyboardAvoider style={styles.flex} iosOffset={80}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={styles.logoWrap}>
             <Image source={require("../assets/brand/logo-stacked.png")} style={styles.logo} resizeMode="contain" accessibilityIgnoresInvertColors />
@@ -404,7 +400,7 @@ export default function OnboardingScreen(): React.JSX.Element {
             </View>
           </Collapsible>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Screen>
   );
 }

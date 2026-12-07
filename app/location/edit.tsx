@@ -4,7 +4,7 @@
 // when the edited address IS the active one (C17). (quartz, 2026-10-03)
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Keyboard, ScrollView, StyleSheet, Text, View } from "react-native";
 import MapView, { PROVIDER_GOOGLE, type Region } from "react-native-maps";
 
 import {
@@ -28,6 +28,7 @@ import {
   SkeletonScreen,
   notify,
   useDockHeight,
+  KeyboardAvoider,
 } from "../../components/ui";
 import { C } from "../../constants/colors";
 import { fontFamily, layout, radius } from "../../constants/ui";
@@ -359,7 +360,7 @@ export default function EditLocationScreen(): React.JSX.Element {
   return (
     <Screen bg={C.card} edges={["top"]}>
       <ScreenHeader title="Edit address" backFallbackHref="/location" />
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={styles.flex}>
+      <KeyboardAvoider style={styles.flex}>
         <ScrollView
           contentContainerStyle={[styles.scroll, { paddingBottom: dockHeight + 16 }]}
           keyboardShouldPersistTaps="handled"
@@ -401,7 +402,7 @@ export default function EditLocationScreen(): React.JSX.Element {
             </Text>
           ) : null}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
 
       <BottomDock>
         <PrimaryButton size="lg" label="Save changes" onPress={() => void handleSave()} loading={saving} disabled={geocoding} />

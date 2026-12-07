@@ -6,7 +6,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { markOrderRated } from "../../../components/orders/OrderRow";
@@ -24,6 +24,7 @@ import {
   Skeleton,
   SkeletonScreen,
   useDockHeight,
+  KeyboardAvoider,
 } from "../../../components/ui";
 import { C } from "../../../constants/colors";
 import { layout, motion, radius, text } from "../../../constants/ui";
@@ -394,7 +395,7 @@ export default function RateOrderScreen() {
   return (
     <Screen bg={C.card} edges={["top"]}>
       {header}
-      <KeyboardAvoidingView style={styles.flex1} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <KeyboardAvoider style={styles.flex1}>
         <ScrollView
           contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
           showsVerticalScrollIndicator={false}
@@ -436,7 +437,7 @@ export default function RateOrderScreen() {
             />
           </BottomDock>
         ) : null}
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Screen>
   );
 }

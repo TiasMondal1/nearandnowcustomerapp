@@ -3,8 +3,6 @@ import { router } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -26,6 +24,7 @@ import {
   ScreenHeader,
   Shake,
   useMotionReduced,
+  KeyboardAvoider,
 } from "../../components/ui";
 import { C } from "../../constants/colors";
 import { fontFamily, layout, motion, opacity, text } from "../../constants/ui";
@@ -283,10 +282,7 @@ export default function ProfileScreen() {
 
   return (
     <Screen bg={C.card}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.flex}
-      >
+      <KeyboardAvoider style={styles.flex}>
         {/* Header — no onBack: BackButton's deep-link-safe fallback applies (MAP U27). */}
         <ScreenHeader title="Edit profile" backFallbackHref="/(tabs)/home" />
 
@@ -424,7 +420,7 @@ export default function ProfileScreen() {
             </PressableScale>
           </Animated.View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Screen>
   );
 }

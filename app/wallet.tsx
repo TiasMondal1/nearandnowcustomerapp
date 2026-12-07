@@ -27,6 +27,7 @@ import {
   Skeleton,
   SkeletonScreen,
   useMotionReduced,
+  KeyboardAvoider,
 } from "../components/ui";
 import { BrandLogo, Sprout } from "../components/brand";
 import { C } from "../constants/colors";
@@ -667,6 +668,8 @@ export default function WalletScreen() {
         style={styles.header}
       />
 
+      {/* The amount field sits in the list header: the list shrinks above the keyboard so it stays in view. */}
+      <KeyboardAvoider>
       <FlashList
         data={txData}
         keyExtractor={keyExtractor}
@@ -683,6 +686,7 @@ export default function WalletScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={C.primary} colors={[C.primary]} />
         }
       />
+      </KeyboardAvoider>
       {RazorpayUI}
     </Screen>
   );

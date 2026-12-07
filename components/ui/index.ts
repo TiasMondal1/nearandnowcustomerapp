@@ -5,6 +5,7 @@
 export type { IconName } from "./types";
 
 export { Screen, type ScreenProps } from "./Screen";
+export { KeyboardAvoider, type KeyboardAvoiderProps } from "./KeyboardAvoider";
 export { IconButton, BackButton, type IconButtonProps, type BackButtonProps } from "./IconButton";
 export { ScreenHeader, type ScreenHeaderProps } from "./ScreenHeader";
 export { SectionLabel, type SectionLabelProps } from "./SectionLabel";

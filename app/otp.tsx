@@ -8,8 +8,6 @@ import {
   AccessibilityInfo,
   Image,
   Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -18,7 +16,7 @@ import {
   type TextInputKeyPressEventData,
 } from "react-native";
 
-import { dur, notify, PressableScale, PrimaryButton, Screen, Shake } from "../components/ui";
+import { dur, notify, PressableScale, PrimaryButton, Screen, Shake, KeyboardAvoider } from "../components/ui";
 import { C } from "../constants/colors";
 import { border, fontFamily, motion, radius, space, text } from "../constants/ui";
 import { useAuth } from "../context/AuthContext";
@@ -235,11 +233,7 @@ export default function OtpScreen() {
 
   return (
     <Screen bg={C.card}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 80 : 0}
-      >
+      <KeyboardAvoider style={styles.flex} iosOffset={80}>
         <View style={styles.container}>
           {/* Logo */}
           <View style={styles.logoSection}>
@@ -353,7 +347,7 @@ export default function OtpScreen() {
             </PressableScale>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAvoider>
     </Screen>
   );
 }

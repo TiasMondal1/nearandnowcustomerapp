@@ -71,10 +71,11 @@ export async function createPaymentOrder(
  * after a successful Razorpay UI flow and the customer will get a "Payment
  * pending" reminder.
  */
-export async function verifyPayment(payload: VerifyPaymentRequest): Promise<void> {
+export async function verifyPayment(payload: VerifyPaymentRequest, opts?: { timeoutMs?: number }): Promise<void> {
   await apiFetch<{ success?: boolean; message?: string }>('/api/payment/verify', {
     method: 'POST',
     body: JSON.stringify(payload),
+    timeoutMs: opts?.timeoutMs,
   });
 }
 

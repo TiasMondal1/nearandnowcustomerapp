@@ -78,10 +78,18 @@ import { GSTIN_EXAMPLE, gstinHint, gstinProblem, isValidGstin, normalizeGstin } 
 import { logError } from "../../lib/logError";
 import { logSilentFailure } from "../../lib/logSilentFailure";
 import { markOrderPlaced } from "../../lib/orderHistoryFlag";
-import { cancelOrder, createOrder, invalidateOrders, type Order } from "../../lib/orderService";
+import { getApiErrorCode, isTimeoutError } from "../../lib/apiClient";
+import {
+  cancelOrder,
+  createOrder,
+  getOrderPaymentStatus,
+  invalidateOrders,
+  newCheckoutKey,
+  type Order,
+} from "../../lib/orderService";
 import { getPaymentSelection, subscribePaymentSelection } from "../../lib/paymentSelection";
 import { notePaymentConfirmed } from "../../lib/paymentConfirmedAt";
-import { allFeesWaived, getCachedProduct } from "../../lib/productService";
+import { allFeesWaived, getCachedProduct, getProductById } from "../../lib/productService";
 import { clearSavedPaymentMethodsCache } from "../../lib/razorpayService";
 import { useGstinVerification } from "../../lib/useGstinVerification";
 import { getWalletBalance, payOrderWithWallet, peekWalletBalance } from "../../lib/walletService";
@@ -187,6 +195,8 @@ export default function CheckoutScreen() {
   // actually re-render as disabled until after the first tap's state update
   // commits, leaving a window where a second tap can still fire placeOrder().
   const placingRef = useRef(false);
+  // The Idempotency-Key of the checkout in progress, and the order payload it stands for (see doCreateOrder).
+  const checkoutKeyRef = useRef<{ signature: string; key: string } | null>(null);
   // Set right before any clearCart() that's followed by an intentional
   // away-navigation (confirmation, /orders). clearCart() re-renders this
   // still-mounted screen with items.length === 0, which would otherwise show
@@ -670,10 +680,20 @@ export default function CheckoutScreen() {
       coupon_id: isCouponEligible ? appliedCoupon?.id : undefined,
     };
 
+    // One key per checkout of THIS cart: a retry (the automatic one after a timeout, or the customer tapping Pay
+    // again) carries the same key and is answered with the order the first request placed, never a second order.
+    // A changed cart, address or payment method is a new checkout and gets a new key.
+    const signature = JSON.stringify(orderPayload);
+    if (checkoutKeyRef.current?.signature !== signature) {
+      checkoutKeyRef.current = { signature, key: newCheckoutKey() };
+    }
+    const idempotencyKey = checkoutKeyRef.current.key;
+
     if (options.optimistic) {
       // COD path — navigate to confirmation as soon as the order row exists.
       try {
-        const created = await createOrder(orderPayload);
+        const created = await createOrder(orderPayload, { idempotencyKey });
+        checkoutKeyRef.current = null;
         // Flip the "has placed an order" flag so the Preferred Payment card
         // on the payment-options screen unlocks on the NEXT checkout flow.
         // Fire-and-forget; failing to persist this is non-fatal.
@@ -691,13 +711,80 @@ export default function CheckoutScreen() {
         return created;
       } catch (err: unknown) {
         logError("Place order", err);
-        showOrderFailure(err instanceof Error ? err.message : "Something went wrong placing your order.");
+        await reportPlaceFailure(err, "Something went wrong placing your order.");
         return undefined;
       }
     }
 
     // Online / wallet path — caller awaits the real Order so it can pass `id` on.
-    return createOrder(orderPayload);
+    const created = await createOrder(orderPayload, { idempotencyKey });
+    // The order exists; whatever happens to its payment, the next attempt is a new checkout.
+    checkoutKeyRef.current = null;
+    return created;
+  };
+
+  // Why placing failed, said usefully. Prices that moved under the cart are refreshed here so the customer sees
+  // the new total and can simply pay again; no answer from the server is reported as "check My Orders", because
+  // the order may exist. Everything else keeps the plain "Order failed" alert.
+  const reportPlaceFailure = async (err: unknown, fallback: string) => {
+    const code = getApiErrorCode(err);
+    if (code === "PRICE_CHANGED") {
+      const moved = await refreshCartPrices();
+      feedback.error();
+      Alert.alert(
+        "Prices have changed",
+        moved
+          ? "Some prices in your cart were updated. Check the new total, then place your order again."
+          : err instanceof Error
+            ? err.message
+            : fallback,
+      );
+      return;
+    }
+    if (isTimeoutError(err) || code === "ORDER_IN_PROGRESS") {
+      if (user?.id) invalidateOrders(user.id);
+      feedback.error();
+      Alert.alert(
+        "Still placing your order",
+        "This is taking longer than usual. Please check My Orders before trying again, so you are not charged twice.",
+        [
+          { text: "My Orders", onPress: () => router.push("/orders") },
+          { text: "Stay here", style: "cancel" },
+        ],
+      );
+      return;
+    }
+    showOrderFailure(err instanceof Error ? err.message : fallback);
+  };
+
+  // Reads today's price of every cart line from the server (the in-memory catalog is what went stale) and applies
+  // it to the cart. True when at least one price moved. Capped at 6 s: checkout never hangs on it.
+  const refreshCartPrices = async (): Promise<boolean> => {
+    const lines = getCartSnapshot().items;
+    const fresh = new Map<string, Awaited<ReturnType<typeof getProductById>>>();
+    await Promise.race([
+      Promise.all(
+        lines.map((line) =>
+          getProductById(line.product_id)
+            .then((product) => {
+              fresh.set(line.product_id, product);
+            })
+            .catch((error) => logSilentFailure("Refresh cart price", error)),
+        ),
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+    ]);
+    const drifts = cartActions.revalidatePrices((id, line) => {
+      const product = fresh.get(id);
+      if (!product) return undefined;
+      if (line.sellBy !== "piece") return product.price;
+      return product.pieceWeightG ? piecePrice(product.price, product.pieceWeightG) : undefined;
+    });
+    if (drifts.length > 0) {
+      setDrift(drifts);
+      setDriftDismissed(false);
+    }
+    return drifts.length > 0;
   };
 
   // The order row is created before payment is attempted (Razorpay needs an
@@ -772,7 +859,13 @@ export default function CheckoutScreen() {
         // network read is the truth when it answers.
         let balance = peekWalletBalance();
         try {
-          balance = await getWalletBalance({ force: true });
+          // 3 s at most: this is a courtesy check (the debit itself is refused by the server when the balance is
+          // short), and it used to hold "Place order" for up to 30 s on a slow link before the order even started.
+          const cachedBalance = balance;
+          balance = await Promise.race([
+            getWalletBalance({ force: true }),
+            new Promise<number | undefined>((resolve) => setTimeout(() => resolve(cachedBalance), 3000)),
+          ]);
         } catch (err) {
           // Balance check itself failed (network blip) — fall through and
           // let the actual payOrderWithWallet call be the source of truth.
@@ -807,9 +900,37 @@ export default function CheckoutScreen() {
           cartActions.clearCart({ silent: true });
           goToOrderConfirmation(internalOrder.id);
         } catch (err: unknown) {
-          // Wallet debit is atomic (either fully succeeds or fully fails, no
-          // ambiguous in-flight state like a Razorpay webhook) — safe to void
-          // outright and let the customer retry from checkout, cart intact.
+          // The debit is atomic on the server, but a TIMEOUT here says nothing about which way it went: the money
+          // may have left the wallet. Read the order before voiding it; if it is paid, this was a success.
+          if (isTimeoutError(err)) {
+            const snapshot = await getOrderPaymentStatus(internalOrder.id, { timeoutMs: 8000 });
+            if (snapshot?.payment_status === "paid") {
+              notePaymentConfirmed(internalOrder.id);
+              markOrderPlaced().catch((error) => logSilentFailure("Mark order-placed flag", error));
+              invalidateOrders(user.id);
+              placedOrderIdRef.current = internalOrder.id;
+              navigatingAwayRef.current = true;
+              setNavigatingAway("confirmation");
+              cartActions.clearCart({ silent: true });
+              goToOrderConfirmation(internalOrder.id);
+              return;
+            }
+            if (!snapshot) {
+              // Still no answer: do not cancel an order that may be paid. Same hand-off as an unconfirmed payment.
+              invalidateOrders(user.id);
+              navigatingAwayRef.current = true;
+              setNavigatingAway("orders");
+              cartActions.clearCart({ silent: true });
+              router.replace("/orders");
+              feedback.error();
+              Alert.alert(
+                "Payment not confirmed",
+                "We could not confirm your wallet payment yet. Please check My Orders in a minute.",
+                [{ text: "OK" }],
+              );
+              return;
+            }
+          }
           await voidUnpaidOrder(internalOrder.id);
           const message = err instanceof Error ? err.message : "Payment could not be completed.";
           feedback.error();
@@ -933,7 +1054,7 @@ export default function CheckoutScreen() {
       return;
     } catch (err: unknown) {
       logError("Place order", err);
-      showOrderFailure(err instanceof Error ? err.message : "Something went wrong. Please try again.");
+      await reportPlaceFailure(err, "Something went wrong. Please try again.");
     } finally {
       placingRef.current = false;
       setPlacing(false);
