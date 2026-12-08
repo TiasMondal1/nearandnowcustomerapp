@@ -9,6 +9,7 @@ import { buildSyntheticTracking } from '../lib/dev/syntheticTracking';
 import { getDevFlag, subscribeDevFlags, useDevFlag } from '../lib/devFlags';
 import { feedback } from '../lib/feedback';
 import { getIsOnline } from '../lib/network';
+import { getOrderPaymentStatus } from '../lib/orderService';
 import {
   type DriverLocation,
   type TrackingFullResponse,
@@ -29,6 +30,13 @@ const SLOW_POLL_MS = 10_000;
 const DRIVER_POLL_MS = 5_000;
 /** Every tracking request: a stalled call must never outlive the poll cadence (CONTRACTS §2.4). */
 const REQUEST_TIMEOUT_MS = 8_000;
+/**
+ * A timed poll reads only the order's status and payment status (`?fields=status`, one row) and fetches the full
+ * snapshot (store orders, items, history) only when either changed, or when the last full one is older than this,
+ * which keeps the ETA and item changes current. Every poll used to fetch the full snapshot (O7,
+ * near-and-now docs/bug-register-2026-12.md). First load, resume, refocus and reconnect still fetch it in full.
+ */
+const FULL_REFRESH_MAX_MS = 30_000;
 const FAST_POLL_STATUSES: readonly string[] = ['order_picked_up', 'in_transit'];
 
 export interface UseOrderTrackingResult {
@@ -103,8 +111,10 @@ function isAppActive(state: AppStateStatus | null | undefined): boolean {
  * Live tracking data for one order (React Native port of the web app's `useOrderTrackingRealtime`, rebuilt 2026-10-03
  * for poll hygiene — design/speed-and-ease #8, MAP §4.2 P7, §7.17):
  *
- *   1. Status snapshot `/api/tracking/orders/:id/full`, polled every 5 s while the rider is moving and 10 s otherwise
- *      (`Dev_Tracking_inhibit_PollMs` overrides), STOPPED once the status is terminal, cleared while the app is in the
+ *   1. Status poll every 5 s while the rider is moving and 10 s otherwise (`Dev_Tracking_inhibit_PollMs` overrides):
+ *      each tick reads `?fields=status` and fetches the full snapshot `/api/tracking/orders/:id/full` only when the
+ *      status or payment status changed or the last one is 30 s old (FULL_REFRESH_MAX_MS, O7). The poll is
+ *      STOPPED once the status is terminal, cleared while the app is in the
  *      background or the route is not focused (a pushed support / rate screen) and restarted (after one immediate
  *      refresh) on resume / refocus, and paused — no requests at all — while offline (`useRefetchOnReconnect` fires
  *      one refresh when the network comes back).
@@ -141,6 +151,9 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
   const lastKeyRef = useRef<string | null>(null);
   const lastStatusRef = useRef<string | null>(null);
   const hasDataRef = useRef(false);
+  // When the last full snapshot landed, and its payment status: the light poll compares against them (O7).
+  const lastFullAtRef = useRef(0);
+  const lastPaymentStatusRef = useRef<string | null>(null);
   // Screen focus (M23): passive feedback only while the tracking screen is the visible route.
   const focusedRef = useRef(false);
   // State twin of focus for the poll effects: no status / driver polls under a pushed support / rate screen.
@@ -182,6 +195,8 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
       setData(next);
     }
     hasDataRef.current = true;
+    lastFullAtRef.current = Date.now();
+    lastPaymentStatusRef.current = String(next.order?.payment_status || 'pending');
     setLastUpdatedAt(Date.now());
 
     const nextStatus = next.order?.status ?? null;
@@ -262,12 +277,37 @@ export function useOrderTracking(orderId: string | undefined): UseOrderTrackingR
     return () => sub.remove();
   }, [refresh]);
 
+  // One timed poll (O7): the light status read, and the full snapshot only when something moved or it is due.
+  const pollTick = useCallback(async () => {
+    if (!orderId) return;
+    const fullDue = Date.now() - lastFullAtRef.current >= FULL_REFRESH_MAX_MS;
+    if (!hasDataRef.current || fullDue || getDevFlag('Dev_Tracking_inhibit_SyntheticStatus') !== 'off') {
+      await refresh();
+      return;
+    }
+    if (!getIsOnline() && !getDevFlag('Dev_Cobalt_inhibit_Feature')) return;
+    const light = await getOrderPaymentStatus(orderId, { timeoutMs: REQUEST_TIMEOUT_MS });
+    // A failed light read goes to the full fetch, which owns the error state.
+    if (!light || light.status !== (lastStatusRef.current ?? '') || light.payment_status !== lastPaymentStatusRef.current) {
+      await refresh();
+      return;
+    }
+    setLastUpdatedAt(Date.now());
+  }, [orderId, refresh]);
+
   // ── Adaptive status poll: stopped on terminal, cleared in background / under a pushed screen, paused offline ──
   useEffect(() => {
     if (!orderId || terminal || pollsAsleep) return;
-    const id = setInterval(refresh, pollMs);
+    let polling = false;
+    const id = setInterval(() => {
+      if (polling) return; // one poll at a time: a slow full fetch must not stack behind the next tick
+      polling = true;
+      void pollTick().finally(() => {
+        polling = false;
+      });
+    }, pollMs);
     return () => clearInterval(id);
-  }, [orderId, terminal, pollsAsleep, pollMs, refresh]);
+  }, [orderId, terminal, pollsAsleep, pollMs, pollTick]);
 
   // ── Reconnect: one refresh when the network comes back (no-op under Dev_Cobalt_inhibit_ReconnectRefetch / _Feature) ──
   useRefetchOnReconnect(refresh, !!orderId && !terminal);
