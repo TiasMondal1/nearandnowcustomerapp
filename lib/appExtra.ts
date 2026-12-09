@@ -41,16 +41,21 @@ function safeNative(read: () => string | null | undefined): string | null {
 }
 
 /**
- * `{ version: expoConfig.version ?? nativeApplicationVersion ?? '—', build: android.versionCode ??
- * nativeBuildVersion ?? '—' }`. Web-safe (both fall through to '—' when nothing is known).
- * Locally today: `{ version: '1.0.1', build: '5' }`.
+ * The version and build number shown on the Support screen and the profile footer.
+ *
+ * The build number is read from the installed binary first. Play builds get their versionCode from
+ * EAS (`appVersionSource: remote`), so `android.versionCode` in app.config.js is not the number on
+ * the phone (it has drifted between 7 and 12). The config values are used only where the binary
+ * cannot say: Expo Go (which reports its own version), web, or an odd runtime. Falls back to '—'.
  */
 export function getAppVersion(): { version: string; build: string } {
   const cfg = Constants.expoConfig;
-  const version = cfg?.version ?? safeNative(() => Application.nativeApplicationVersion) ?? '—';
-  const versionCode = cfg?.android?.versionCode;
-  const build =
-    versionCode != null ? String(versionCode) : (safeNative(() => Application.nativeBuildVersion) ?? '—');
+  const inExpoGo = Constants.executionEnvironment === 'storeClient';
+  const nativeVersion = inExpoGo ? null : safeNative(() => Application.nativeApplicationVersion);
+  const nativeBuild = inExpoGo ? null : safeNative(() => Application.nativeBuildVersion);
+  const configBuild = cfg?.android?.versionCode;
+  const version = nativeVersion ?? cfg?.version ?? '—';
+  const build = nativeBuild ?? (configBuild != null ? String(configBuild) : '—');
   return { version, build };
 }
 

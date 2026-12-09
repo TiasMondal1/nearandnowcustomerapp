@@ -29,6 +29,7 @@
  * `order_chime.wav` is the push-channel sound (MAP §7.22) and is never loaded here.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { requireOptionalNativeModule } from 'expo';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import { useSyncExternalStore } from 'react';
@@ -206,20 +207,36 @@ function androidHapticFor(kind: HapticKind, on?: boolean): Haptics.AndroidHaptic
   }
 }
 
+/**
+ * expo-haptics 15's `performAndroidHapticsAsync` calls the native method without awaiting or returning it, so a
+ * rejection ("A haptics engine is not available on this device") escaped every catch here as an unhandled
+ * rejection (Sentry REACT-NATIVE-C) and the vibrator fallback never ran. The native method is awaited directly.
+ */
+type AndroidHapticsNative = { performHapticsAsync?: (type: Haptics.AndroidHaptics) => Promise<void> };
+const androidHapticsNative: AndroidHapticsNative | null =
+  Platform.OS === 'android' ? requireOptionalNativeModule<AndroidHapticsNative>('ExpoHaptics') : null;
+
+/** Remembered failures, so later taps skip a path that already failed on this device instead of failing again. */
+const androidHapticBroken = new Set<HapticKind>();
+let hapticsUnavailable = false;
+
 /** Fires one haptic on the current platform; never rejects. */
 async function fireHaptic(kind: HapticKind, on?: boolean): Promise<void> {
+  if (hapticsUnavailable) return;
   try {
-    if (Platform.OS === 'android') {
+    if (Platform.OS === 'android' && !androidHapticBroken.has(kind) && androidHapticsNative?.performHapticsAsync) {
       try {
-        await Haptics.performAndroidHapticsAsync(androidHapticFor(kind, on));
+        await androidHapticsNative.performHapticsAsync(androidHapticFor(kind, on));
+        return;
       } catch {
-        // Older Android / unsupported constant → the generic vibrator path.
-        await genericHaptic(kind);
+        // Older Android / unsupported constant / no haptics engine → the generic vibrator path for this kind.
+        androidHapticBroken.add(kind);
       }
-    } else {
-      await genericHaptic(kind);
     }
+    await genericHaptic(kind);
   } catch (err) {
+    // Neither path works on this device (emulators, some low-end phones): stop trying for this session.
+    hapticsUnavailable = true;
     logSilentFailure('Feedback.haptic', err);
   }
 }

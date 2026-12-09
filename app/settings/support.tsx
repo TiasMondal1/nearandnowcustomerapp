@@ -170,7 +170,7 @@ export default function SupportScreen() {
 
         <SectionLabel style={styles.groupLabel}>App</SectionLabel>
         <View style={styles.group}>
-          {/* C21: read from app.config.js via getAppVersion(), never a literal. */}
+          {/* C21: getAppVersion() reads the installed build (app.config.js only in Expo Go), never a literal. */}
           <ListRow title="Version" titleStyle={styles.infoTitle} value={`${version} (${build})`} divider />
           <ListRow title="Terms of service" titleStyle={styles.infoTitle} onPress={openTerms} divider />
           <ListRow title="Privacy policy" titleStyle={styles.infoTitle} onPress={openTerms} />
