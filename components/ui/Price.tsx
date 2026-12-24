@@ -23,14 +23,16 @@ export type PriceProps = {
   /** Horizontal alignment of the row. Default 'left'. */
   align?: "left" | "right";
   /**
-   * Stack the MRP under the amount instead of inline (grid/rail cards, where 22 px is all that is left beside the
-   * Stepper). Default false. The deal badge is never shown stacked — the card carries its own flag.
+   * Stack the MRP under the amount instead of inline (narrow slots). Default false. The deal badge is never shown stacked — the card carries its own flag.
    */
   stack?: boolean;
   /** Container (margins, flex). */
   style?: StyleProp<ViewStyle>;
   testID?: string;
 };
+
+/** "₹1,20,000" and longer: one step smaller at md, so a lakh price still fits a narrow grid column whole. */
+const LONG_AMOUNT = 8;
 
 /** Minimum discount worth shouting about; smaller rounding gaps show the strike only (design §2.5). */
 const DEAL_BADGE_MIN_PCT = 5;
@@ -81,7 +83,7 @@ export function Price({
       accessibilityLabel={label}
       testID={testID}
     >
-      <Text style={AMOUNT_STYLE[size]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+      <Text style={[AMOUNT_STYLE[size], amountText.length > LONG_AMOUNT && size === "md" && styles.amountLong]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
         {amountText}
       </Text>
       {mrpText ? (
@@ -107,6 +109,7 @@ const styles = StyleSheet.create({
   right: { justifyContent: "flex-end", alignItems: "flex-end" },
   amountSm: { ...text.cardPrice },
   amountMd: { fontFamily: fontFamily.extrabold, fontSize: 16, lineHeight: 20, letterSpacing: -0.3, color: C.text },
+  amountLong: { fontSize: 14, lineHeight: 20 },
   amountLg: { ...text.priceLg },
   mrpSm: { ...text.mrp },
   mrpMd: { fontFamily: fontFamily.regular, fontSize: 12, lineHeight: 16, color: C.textSub, textDecorationLine: "line-through" },

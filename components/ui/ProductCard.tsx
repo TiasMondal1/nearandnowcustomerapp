@@ -1,15 +1,18 @@
 // ProductCard — the one product card (CONTRACTS §4.9 · design/blinkit-parity §2.4 / BP-11 · MAP K4). Three
-// variants share one anatomy: grid (3-up on Home / Category / Order again), rail (132 px horizontal rails) and
-// row (search results, wishlist). The Stepper is a SIBLING of the navigating PressableScale, so tapping ADD never
+// variants share one anatomy: grid (3-up on Home / Category / Order again), rail (136 px horizontal rails) and
+// row (search results, wishlist). Grid and rail cards are a white photo tile on the page ground with ADD in its corner
+// and the price on a full-width line of its own: beside the Stepper it had 16 px on a 360 pt phone and every grid
+// price was cut to "₹…" (2026-12-24). The Stepper is a SIBLING of the navigating PressableScale, so tapping ADD never
 // scales the card; the body press is silent (navigation) and warms the PDP hero on press-in. Quantity never reaches
 // this component — the Stepper subscribes per product — so a cart tap re-renders the control, not the card (#1).
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import { StyleSheet, Text, View, type ImageStyle, type StyleProp, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring } from "react-native-reanimated";
 
+import { categoryIcon } from "../../constants/categoryTints";
 import { C } from "../../constants/colors";
 import { fontFamily, motion, radius, text } from "../../constants/ui";
 import { useIsWishlisted } from "../../hooks/useWishlist";
@@ -35,7 +38,7 @@ export type ProductCardVariant = "grid" | "rail" | "row";
 
 export type ProductCardProps = {
   product: Product;
-  /** grid = fills its column (104 px at 3-up on 360 pt) · rail = fixed 132 px · row = full width, 88 px min, hairline below. */
+  /** grid = fills its column (104 px at 3-up on 360 pt) · rail = fixed 136 px · row = full width, 88 px min, hairline below. */
   variant: ProductCardVariant;
   /** Body press. Default: `router.push(\`/product/${product.id}\`)`; press-in always prefetches the 800 px hero. */
   onPress?: (product: Product) => void;
@@ -58,12 +61,13 @@ export type ProductCardProps = {
 
 /** Shared dims (px) so skeletons, rails and grids agree with the card. */
 export const PRODUCT_CARD = {
-  gridImageAspect: 1,
-  railWidth: 132,
-  railImageHeight: 116,
+  /** Square photo tile on both grid and rail cards. */
+  imageAspect: 1,
+  railWidth: 136,
   rowThumb: 64,
   rowMinHeight: 88,
-  radius: 14,
+  /** The photo tile's corner. */
+  radius: 16,
 } as const;
 
 /** Width hint for `cdnImage` per surface (≈ rendered px × 2–3; the PDP prefetch is 800). */
@@ -147,9 +151,8 @@ function ProductCardInner({
     );
   }
 
-  const rail = variant === "rail";
   return (
-    <View style={[styles.card, rail && styles.railCard, style]} testID={testID}>
+    <View style={[styles.card, variant === "rail" && styles.railCard, style]} testID={testID}>
       <PressableScale
         scale={motion.scale.card}
         onPress={handlePress}
@@ -159,7 +162,7 @@ function ProductCardInner({
         accessibilityHint="Opens the product"
         testID={testID ? `${testID}-body` : undefined}
       >
-        <View style={[styles.imageArea, rail ? styles.railImageArea : styles.gridImageArea]}>
+        <View style={styles.photoTile}>
           <ProductImage product={product} width={IMAGE_WIDTH.card} style={styles.image} dim={soldOut} />
           {pct != null && pct >= DEAL_FLAG_MIN_PCT ? (
             <Badge tone="deal" size="sm" label={`${pct}% OFF`} style={styles.dealFlag} />
@@ -167,26 +170,29 @@ function ProductCardInner({
           {soldOut ? <SoldOutPill /> : null}
         </View>
         <View style={styles.body}>
-          <Text style={styles.unit} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-            {product.unit || " "}
-          </Text>
+          <Price amount={product.price} mrp={product.original_price} size="md" />
           <Text style={styles.name} numberOfLines={2} maxFontSizeMultiplier={1.3}>
             {product.name}
           </Text>
+          <Text style={styles.unit} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+            {product.unit || " "}
+          </Text>
         </View>
       </PressableScale>
-      {/* Price + Stepper live OUTSIDE the navigating pressable (K4). The row carries QTY_HIT_SLOP so the Stepper's
-          44 pt vertical slop reaches through it on Android (see Stepper.tsx). */}
-      <View style={styles.priceRow} hitSlop={QTY_HIT_SLOP}>
-        <Price amount={product.price} mrp={product.original_price} size="sm" stack style={styles.priceCol} />
-        <Stepper
-          product={product}
-          size={stepperSize ?? "sm"}
-          animateLayout={!recycled}
-          animateSwap={!recycled}
-          testID={testID ? `${testID}-stepper` : undefined}
-        />
-      </View>
+      {/* The Stepper lives OUTSIDE the navigating pressable (K4), laid over the photo tile's bottom-right corner; the
+          layer itself lets touches through to the photo. The pill already says a sold-out item can't be added. */}
+      {soldOut ? null : (
+        <View style={styles.stepperLayer} pointerEvents="box-none">
+          <Stepper
+            product={product}
+            size={stepperSize ?? "sm"}
+            animateLayout={!recycled}
+            animateSwap={!recycled}
+            style={styles.stepperCorner}
+            testID={testID ? `${testID}-stepper` : undefined}
+          />
+        </View>
+      )}
     </View>
   );
 }
@@ -212,7 +218,7 @@ export const ProductCard: React.MemoExoticComponent<(props: ProductCardProps) =>
 
 // ─── Parts ────────────────────────────────────────────────────────────────────
 
-/** expo-image recipe (MAP §2.3 #14) or the `image-off-outline` fallback, centred by the parent image area. */
+/** expo-image recipe (MAP §2.3 #14) or, with no photo or a dead link, the category's glyph, centred by the parent. */
 function ProductImage({
   product,
   width,
@@ -225,10 +231,12 @@ function ProductImage({
   dim: boolean;
 }) {
   const uri = cdnImage(product.image_url, width);
-  if (!uri) {
+  // The uri is kept, not a boolean: a recycled cell with another product starts clean.
+  const [failedUri, setFailedUri] = useState<string | null>(null);
+  if (!uri || failedUri === uri) {
     return (
       <View style={[styles.imageFallback, dim && styles.imageDim]} accessibilityElementsHidden>
-        <MaterialCommunityIcons name="image-off-outline" size={24} color={C.textLight} />
+        <MaterialCommunityIcons name={categoryIcon(product.category)} size={32} color={C.primaryLight} />
       </View>
     );
   }
@@ -241,6 +249,7 @@ function ProductImage({
       transition={motion.imageFade}
       recyclingKey={product.id}
       priority="low"
+      onError={() => setFailedUri(uri)}
       alt={product.name}
       accessibilityIgnoresInvertColors
     />
@@ -309,7 +318,7 @@ function WishlistHeart({ product, testID }: { product: Product; testID?: string 
 // ─── Skeleton twin ────────────────────────────────────────────────────────────
 
 /**
- * Same box model as the real card per variant (image block, 2 name lines at 90 % / 60 %, price 30 %, ADD 66×30 r8
+ * Same box model as the real card per variant (photo tile, price, 2 name lines, unit
  * — row: 64 px thumb, lines, 84×32). `Skeleton` only (no shimmer); hidden from assistive tech.
  */
 export function SkeletonProductCard({ variant, style }: { variant: ProductCardVariant; style?: StyleProp<ViewStyle> }): React.JSX.Element {
@@ -327,24 +336,18 @@ export function SkeletonProductCard({ variant, style }: { variant: ProductCardVa
       </View>
     );
   }
-  const rail = variant === "rail";
   return (
     <View
-      style={[styles.card, rail && styles.railCard, style]}
+      style={[styles.card, variant === "rail" && styles.railCard, style]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <View style={[styles.imageArea, rail ? styles.railImageArea : styles.gridImageArea]}>
-        <Skeleton width="100%" height="100%" radius={0} />
-      </View>
+      <Skeleton width="100%" height="auto" radius={PRODUCT_CARD.radius} style={styles.skeletonPhoto} />
       <View style={styles.body}>
-        <Skeleton width="40%" height={11} />
+        <Skeleton width="45%" height={16} style={styles.mt4} />
         <Skeleton width="90%" height={12} style={styles.mt4} />
         <Skeleton width="60%" height={12} style={styles.mt4} />
-      </View>
-      <View style={styles.priceRow}>
-        <Skeleton width="30%" height={13} />
-        <Skeleton width={STEPPER_SIZE.sm.minWidth} height={STEPPER_SIZE.sm.height} radius={radius.md} />
+        <Skeleton width="35%" height={11} style={styles.mt4} />
       </View>
     </View>
   );
@@ -353,20 +356,37 @@ export function SkeletonProductCard({ variant, style }: { variant: ProductCardVa
 // ─── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  // Card chrome: hairline border, no shadow — the card clips its image corners with overflow hidden, and Android drops
-  // elevation under overflow hidden (MAP §7.4), so it must carry none.
-  card: {
+  // No chrome of its own: the photo tile is the card's one surface, the text sits on the page ground.
+  card: {},
+  railCard: { width: PRODUCT_CARD.railWidth },
+  // Hairline, no shadow: the tile clips the deal flag's corner, and Android drops elevation under overflow hidden (MAP §7.4).
+  photoTile: {
+    width: "100%",
+    aspectRatio: PRODUCT_CARD.imageAspect,
     backgroundColor: C.card,
     borderRadius: PRODUCT_CARD.radius,
     borderWidth: 1,
     borderColor: C.hairline,
     overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  railCard: { width: PRODUCT_CARD.railWidth },
-  imageArea: { width: "100%", backgroundColor: C.bgSoft, alignItems: "center", justifyContent: "center" },
-  gridImageArea: { aspectRatio: PRODUCT_CARD.gridImageAspect },
-  railImageArea: { height: PRODUCT_CARD.railImageHeight },
-  image: { position: "absolute", top: 8, right: 8, bottom: 8, left: 8 },
+  // The photo clears most of the ADD button's row.
+  image: { position: "absolute", top: 8, right: 10, bottom: 20, left: 10 },
+  // Same square as the photo tile, over it.
+  stepperLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    aspectRatio: PRODUCT_CARD.imageAspect,
+    alignItems: "flex-end",
+    justifyContent: "flex-end",
+    padding: 6,
+  },
+  // The Stepper's own frame says flex-start.
+  stepperCorner: { alignSelf: "flex-end" },
+  skeletonPhoto: { aspectRatio: PRODUCT_CARD.imageAspect },
   imageFallback: { alignItems: "center", justifyContent: "center" },
   imageDim: { opacity: OUT_OF_STOCK_IMAGE_OPACITY },
   dealFlag: {
@@ -375,7 +395,7 @@ const styles = StyleSheet.create({
     left: 0,
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderTopLeftRadius: PRODUCT_CARD.radius,
+    borderTopLeftRadius: 0,
     borderBottomRightRadius: radius.md,
     borderTopRightRadius: 0,
     borderBottomLeftRadius: 0,
@@ -391,19 +411,9 @@ const styles = StyleSheet.create({
   },
   soldOutPillCompact: { paddingHorizontal: 5, paddingVertical: 2 },
   soldOutText: { fontFamily: fontFamily.bold, fontSize: 11, lineHeight: 14, color: C.textSub },
-  body: { paddingHorizontal: 8, paddingTop: 8, gap: 2 },
+  body: { paddingHorizontal: 2, paddingTop: 8, paddingBottom: 4, gap: 2 },
   unit: { ...text.cardUnit },
-  name: { ...text.cardName, minHeight: 32 },
-  priceRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    justifyContent: "space-between",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingTop: 6,
-    paddingBottom: 8,
-  },
-  priceCol: { flexShrink: 1 },
+  name: { ...text.cardName },
   // Row variant: no card chrome, hairline divider OUTSIDE the scaled view.
   row: {
     flexDirection: "row",

@@ -138,7 +138,7 @@ export function useCartBarFootprint(): number {
  * Visible iff `cart.isHydrated && cart.totalQty > 0 && !Dev_Cyan_inhibit_Feature && pathname matches CART_BAR_ROUTES`.
  * bottom = (tab screen ? TAB_BAR_BASE_HEIGHT + insets.bottom : insets.bottom) + 12 + extraBottom. 56 px, r14,
  * C.primary, `shadow.cardLg`; left: up to 3 overlapping 32 px thumbs (newest first; hidden under
- * `Dev_Cyan_inhibit_Thumbnails`); middle: "<N roll> items · <₹subtotal count 220 ms>" 13/700 C.onPrimary; ETA chip
+ * `Dev_Cyan_inhibit_Thumbnails`); middle: "<N roll> items" 11/600 over "<₹subtotal count 220 ms>" 14/700 C.onPrimary; ETA chip
  * "⚡ 12 min" (hidden under `Dev_Cyan_inhibit_EtaChip`, when minutes are null, or under 340 pt width); right:
  * "View cart" 14/700 + chevron. `enter.rise()` / `exit.fall()`; bounces 1 → 1.06 → 1 when `totalQty` increases
  * within 400 ms of a user mutation (never on cold start; never under `Dev_Cyan_inhibit_Bounce` or reduced motion).
@@ -232,19 +232,20 @@ export function CartBar({ testID }: CartBarProps = {}): React.JSX.Element | null
 
           <View style={styles.middle}>
             <View style={styles.countRow} accessibilityLiveRegion="polite">
-              <AnimatedNumber mode="roll" value={totalQty} style={styles.countText} accessibilityLabel={`${totalQty}`} />
-              <Text style={styles.countText} numberOfLines={1} maxFontSizeMultiplier={1.3}>
-                {` ${itemsWord} · `}
+              <AnimatedNumber mode="roll" value={totalQty} style={styles.itemsText} accessibilityLabel={`${totalQty}`} />
+              <Text style={[styles.itemsText, styles.itemsWord]} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+                {itemsWord}
               </Text>
-              <AnimatedNumber
-                mode="count"
-                value={subtotal}
-                format={formatMoney}
-                duration={motion.duration.base}
-                style={styles.countText}
-                accessibilityLabel={formatMoney(subtotal)}
-              />
             </View>
+            {/* Its own line: on one line with the count, a 360 pt phone squeezed the words out ("4₹26.70"). */}
+            <AnimatedNumber
+              mode="count"
+              value={subtotal}
+              format={formatMoney}
+              duration={motion.duration.base}
+              style={styles.countText}
+              accessibilityLabel={formatMoney(subtotal)}
+            />
           </View>
 
           {showEta ? (
@@ -320,7 +321,9 @@ const styles = StyleSheet.create({
   thumbImage: { width: 24, height: 24 },
   middle: { flex: 1, minWidth: 0, justifyContent: "center" },
   countRow: { flexDirection: "row", alignItems: "center" },
-  countText: { fontFamily: fontFamily.bold, fontSize: 13, lineHeight: 18, color: C.onPrimary },
+  itemsText: { fontFamily: fontFamily.semibold, fontSize: 11, lineHeight: 14, color: C.onPrimary },
+  itemsWord: { marginLeft: 3 },
+  countText: { fontFamily: fontFamily.bold, fontSize: 14, lineHeight: 18, color: C.onPrimary },
   etaChip: {
     flexDirection: "row",
     alignItems: "center",

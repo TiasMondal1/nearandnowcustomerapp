@@ -118,3 +118,4 @@ export { SegmentedControl, type SegmentedControlProps, type Segment } from "./Se
 export { ProgressBar, type ProgressBarProps } from "./ProgressBar";
 export { Toggle, type ToggleProps } from "./Toggle";
 export { Input, type InputProps } from "./Input";
+export { CategoryArt, type CategoryArtProps } from "./CategoryArt";

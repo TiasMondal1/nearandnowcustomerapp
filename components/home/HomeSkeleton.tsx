@@ -16,7 +16,6 @@ import { BANNER_CAROUSEL_HEIGHT } from "./BannerCarousel";
 
 /** Banner card height at the 360 pt reference width ((360 − 32) / 2.25). */
 const BANNER_SKELETON_HEIGHT = 146;
-const TILE_IMAGE = 68;
 const CHIP_KEYS = [0, 1, 2, 3] as const;
 const TILE_KEYS = [0, 1, 2, 3, 4, 5, 6, 7] as const;
 const RAIL_KEYS = [0, 1, 2] as const;
@@ -69,7 +68,7 @@ export function HomeSkeleton(props?: { slow?: boolean; onRetry?: () => void; tes
         <View style={styles.tiles}>
           {TILE_KEYS.map((k) => (
             <View key={k} style={styles.tile}>
-              <Skeleton width={TILE_IMAGE} height={TILE_IMAGE} radius={radius.xxl} />
+              <Skeleton width="100%" height="auto" radius={radius.card} style={styles.tileArt} />
               <Skeleton width={48} height={11} style={styles.mt8} />
             </View>
           ))}
@@ -144,8 +143,9 @@ const styles = StyleSheet.create({
   // 44 px like the real headers: 17 px line + 12 above + 15 below.
   sectionHeader: { paddingHorizontal: layout.gutter, paddingTop: 12, paddingBottom: 15 },
   tiles: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: layout.gutter - 4 },
-  tile: { width: "25%", alignItems: "center", paddingHorizontal: 4, paddingVertical: 12 },
-  // Three 132 px cards + gaps overflow a 328 px gutter: clipped like a real peeking rail (flat, so the clip is safe).
+  tile: { width: "25%", alignItems: "center", paddingHorizontal: 4, paddingVertical: 6 },
+  tileArt: { aspectRatio: 1 },
+  // Three 136 px cards + gaps overflow a 328 px gutter: clipped like a real peeking rail (flat, so the clip is safe).
   rail: { flexDirection: "row", gap: layout.gridGap, paddingHorizontal: layout.gutter, overflow: "hidden" },
   // Covers the header blocks (12 + 11 + 8 + 28 + 8 + 12 + 12 = 91) with the page ground; grows over the search
   // band only at large font scales.

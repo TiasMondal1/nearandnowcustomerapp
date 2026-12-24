@@ -54,3 +54,50 @@ export const CATEGORY_FALLBACK_ICONS: readonly IconName[] = [
 export function categoryFallbackIcon(index: number): IconName {
   return CATEGORY_FALLBACK_ICONS[wrapIndex(index, CATEGORY_FALLBACK_ICONS.length)];
 }
+
+/** First match wins, so the narrower words come before the broader ones ("baby food" before "food"). */
+const ICON_BY_WORD: readonly (readonly [RegExp, IconName])[] = [
+  [/baby|mom\b/, 'baby-bottle-outline'],
+  [/pet\b|dog|cat food/, 'paw'],
+  [/pharma|medic|health|wellness|adult care/, 'medical-bag'],
+  [/electronic|electric|battery/, 'power-plug-outline'],
+  [/car\b|bike/, 'car-outline'],
+  [/sport|fitness/, 'dumbbell'],
+  [/festive|occasion|pooja|puja/, 'hands-pray'],
+  [/party|gift/, 'party-popper'],
+  [/station|school|office cream/, 'notebook-outline'],
+  [/laundry|detergent/, 'washing-machine'],
+  [/clean|toilet|bathroom|dishwash|disinfect|household/, 'spray-bottle'],
+  [/freshener|perfume|fragrance/, 'flower-outline'],
+  [/soap|body|bath|personal|feminine|skin|hair|beauty/, 'lotion-outline'],
+  [/home/, 'home-outline'],
+  [/egg/, 'egg-outline'],
+  [/dry fruit|nuts/, 'peanut-outline'],
+  [/fruit/, 'food-apple-outline'],
+  [/vegetable/, 'carrot'],
+  [/dairy|milk/, 'cow'],
+  [/frozen|ice cream/, 'snowflake'],
+  [/fish|seafood/, 'fish'],
+  [/meat|chicken/, 'food-drumstick-outline'],
+  [/tea|coffee/, 'coffee-outline'],
+  [/drink|beverage|juice|soda/, 'bottle-soda-outline'],
+  [/chocolate|cand|sweet/, 'candy-outline'],
+  [/biscuit|cookie|snack/, 'cookie-outline'],
+  [/bakery|bread/, 'bread-slice-outline'],
+  [/baking|mix/, 'bowl-mix-outline'],
+  [/pasta|noodle/, 'noodles'],
+  [/rice|atta|dal\b|flour/, 'rice'],
+  [/cereal|breakfast/, 'barley'],
+  [/spice|masala/, 'chili-mild'],
+  [/salt|sugar/, 'shaker-outline'],
+  [/ketchup|sauce/, 'bottle-tonic-outline'],
+  [/oil|ghee/, 'oil'],
+  [/grocer|staple/, 'basket-outline'],
+];
+
+/** The glyph for a category (or a product with no photo), by its name; by index when no word is known. */
+export function categoryIcon(name: string | null | undefined, index?: number): IconName {
+  const words = (name ?? '').toLowerCase();
+  for (const [pattern, icon] of ICON_BY_WORD) if (pattern.test(words)) return icon;
+  return index == null ? 'basket-outline' : categoryFallbackIcon(index);
+}

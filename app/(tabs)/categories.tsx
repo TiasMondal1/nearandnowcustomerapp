@@ -5,14 +5,13 @@
 // therefore silent; pull-to-refresh plays the tap tick (CONTRACTS §8). No codename header: the tab itself has
 // none in CONTRACTS §10 — the TabHeader it mounts carries atlas.
 import { withLoosePrices } from "../../lib/loosePricing";
-import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { Image } from "expo-image";
 import { router, useFocusEffect } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { PhotoCard, SectionHeader } from "../../components/cards";
 import {
+  CategoryArt,
   EmptyState,
   PressableScale,
   PrimaryButton,
@@ -29,90 +28,90 @@ import {
   getGroupForCategoryName,
   type CategoryGroupDef,
 } from "../../constants/categoryGroups";
-import { categoryFallbackIcon, categoryTint } from "../../constants/categoryTints";
 import { C } from "../../constants/colors";
 import { fontFamily, layout, motion, radius, text } from "../../constants/ui";
 import { useAuth } from "../../context/AuthContext";
 import { useLocation, type ActiveLocation } from "../../context/LocationContext";
 import { useProfileMenu } from "../../context/ProfileMenuContext";
-import { useIsOnline } from "../../hooks/useIsOnline";
 import { useForceSkeleton, useSlowLoad } from "../../hooks/useSlowLoad";
 import { getAllCategories, peekCategories, type Category } from "../../lib/categoryService";
 import { useDevFlag } from "../../lib/devFlags";
 import { feedback } from "../../lib/feedback";
-import { cdnImage } from "../../lib/imageUrl";
 import { logSilentFailure } from "../../lib/logSilentFailure";
 import {
   getCountForCategoryName,
   getMemoryHomeCache,
   groupProductsByCategory,
-  type HomeCatalogCache,
+  loadMasterCatalog,
+  type Product,
 } from "../../lib/productService";
-import { peekNearbyProductFilter } from "../../lib/storeService";
+import { getNearbyProductFilter, peekNearbyProductFilter, type NearbyFilter } from "../../lib/storeService";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** Skeleton: two groups × eight tiles, mirroring the real 4-column grid. */
 const SKELETON_GROUPS = [0, 1] as const;
 const SKELETON_TILES = [0, 1, 2, 3, 4, 5, 6, 7] as const;
-/** Fallback glyph size inside a tinted tile. */
-const TILE_GLYPH = 28;
-/** `cdnImage` width hint: a 25 % column on a 360 pt device is ~82 pt wide (≈ 2×). */
-const TILE_IMAGE_WIDTH_HINT = 160;
 /** The photo header card and the skeleton block that reserves its place. */
 const HEADER_CARD_HEIGHT = 120;
 
 type Counts = Record<string, number>;
-/** `nearby` is true only when `counts` came from the nearby view, i.e. the tiles really are limited to the radius. */
-type CatalogView = { counts: Counts | null; nearby: boolean };
+/** What shops near one location stock, per category. `key` names the location it was read for. */
+type CatalogView = { key: string; counts: Counts; noStores: boolean };
 type Tile = { category: Category; tintIndex: number };
 type Section = { group: CategoryGroupDef; tiles: Tile[] };
 
 // ─── Pure helpers ─────────────────────────────────────────────────────────────
 
-/**
- * Lower-cased category name → product count. With a location AND the nearby filter in memory the counts come from
- * the NEARBY view (the same derive Home uses), so a category stocked only by out-of-radius stores is hidden here
- * exactly as Home hides it and category/[slug] empties it (W3 R1-10, MAP §2.11 #39). No location / no nearby
- * filter yet → the global catalog; `null` when no catalog is in memory at all.
- */
-function countsFromCache(cache: HomeCatalogCache | null, location: ActiveLocation | null): Counts | null {
-  if (!cache?.productsByCategory) return null;
-  let byCategory = cache.productsByCategory;
-  if (location) {
-    const nearby = peekNearbyProductFilter(location.latitude, location.longitude);
-    if (nearby) {
-      const ids = nearby.productIds;
-      byCategory = groupProductsByCategory(withLoosePrices(cache.products.filter((p) => ids.has(p.id))));
-    }
-  }
+const locationKeyOf = (location: ActiveLocation): string => `${location.latitude},${location.longitude}`;
+
+/** Lower-cased category name → product count. */
+function countProducts(byCategory: Record<string, Product[]>): Counts {
   const counts: Counts = {};
-  for (const [name, list] of Object.entries(byCategory)) {
-    counts[name.toLowerCase().trim()] = list.length;
-  }
+  for (const [name, list] of Object.entries(byCategory)) counts[name.toLowerCase().trim()] = list.length;
   return counts;
 }
 
-/** The counts for `location` from the memory catalog, and whether they are the nearby view or the global fallback. */
-function readCatalogView(location: ActiveLocation | null): CatalogView {
+function toView(location: ActiveLocation, filter: NearbyFilter, byCategory: Record<string, Product[]>): CatalogView {
+  return { key: locationKeyOf(location), counts: countProducts(byCategory), noStores: filter.storeIds.length === 0 };
+}
+
+/** The memory catalog limited to the nearby shops' items: the same derive Home uses, so both show the same categories. */
+function nearbyFromMemory(filter: NearbyFilter): Record<string, Product[]> | null {
   const cache = getMemoryHomeCache();
-  const counts = countsFromCache(cache, location);
-  const nearby =
-    counts != null && location != null && peekNearbyProductFilter(location.latitude, location.longitude) != null;
-  return { counts, nearby };
+  if (!cache) return null;
+  return groupProductsByCategory(withLoosePrices(cache.products.filter((p) => filter.productIds.has(p.id))));
+}
+
+/** First paint: null until both the nearby filter and the catalog are in memory. */
+function peekCatalogView(location: ActiveLocation | null): CatalogView | null {
+  if (!location) return null;
+  const filter = peekNearbyProductFilter(location.latitude, location.longitude);
+  const byCategory = filter ? nearbyFromMemory(filter) : null;
+  return filter && byCategory ? toView(location, filter, byCategory) : null;
+}
+
+/**
+ * The nearby view, fetched when it is not in memory. This tab used to fall back to every category there is, so it
+ * listed aisles that opened on "Nothing here yet" (2026-12-24). Rejects when the shops or the catalog can't be read.
+ */
+async function loadCatalogView(location: ActiveLocation, force: boolean): Promise<CatalogView> {
+  const filter = await getNearbyProductFilter(location.latitude, location.longitude, undefined, { force });
+  if (!filter) throw new Error("No usable coordinates");
+  const byCategory = nearbyFromMemory(filter) ?? (await loadMasterCatalog({ nearbyIds: filter.productIds })).productsByCategory;
+  return toView(location, filter, byCategory);
 }
 
 /**
  * Groups by `CATEGORY_GROUPS` / `getGroupForCategoryName` (constants/categoryGroups.ts is frozen in wave 2; W3
- * applies the X9 word-boundary change). With a catalog in memory, categories with no products are hidden — as
- * today; without one, every category shows (tiles without counts). The tint index runs across all groups so two
+ * applies the X9 word-boundary change). Categories with nothing in stock nearby are left out. The tint index runs across all groups so two
  * neighbouring groups never restart on the same pastel.
  */
-function buildSections(categories: Category[], counts: Counts | null): Section[] {
+function buildSections(categories: Category[], counts: Counts): Section[] {
   const byGroupId = new Map<string, Tile[]>();
   let tintIndex = 0;
   for (const category of categories) {
-    if (counts && getCountForCategoryName(category.name, counts) <= 0) continue;
+    if (getCountForCategoryName(category.name, counts) <= 0) continue;
     const group = getGroupForCategoryName(category.name);
     const tile: Tile = { category, tintIndex: tintIndex++ };
     const list = byGroupId.get(group.id);
@@ -141,58 +140,56 @@ function openLocation(): void {
 
 export default function CategoriesScreen() {
   const { user } = useAuth();
-  const { location } = useLocation();
+  const { location, isHydrated } = useLocation();
   const { open, unreadCount } = useProfileMenu();
   const inhibitAvatar = useDevFlag("Dev_Atlas_inhibit_Feature");
   const cartBarFootprint = useCartBarFootprint();
 
   // SWR seed (MAP §2.6 #27): the cached category list and the memory catalog paint on the first frame.
   const [categories, setCategories] = useState<Category[]>(() => peekCategories() ?? []);
-  const [{ counts, nearby }, setCatalog] = useState<CatalogView>(() => readCatalogView(location));
-  const [loading, setLoading] = useState(() => (peekCategories()?.length ?? 0) === 0);
+  const [catalog, setCatalog] = useState<CatalogView | null>(() => peekCatalogView(location));
+  const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   // 0 = the mount load (cache hit); every bump is a user-driven reload that forces the network.
   const [reloadNonce, setReloadNonce] = useState(0);
+  const forcedNonceRef = useRef(0);
 
-  // The ONE data effect (speed-and-ease #32): categories through the 60-min query cache (forced on retry /
-  // pull-to-refresh), counts re-read from whatever catalog Home has put in memory by now.
-  useEffect(() => {
-    let cancelled = false;
-    getAllCategories({ force: reloadNonce > 0 })
-      .then((list) => {
-        if (cancelled) return;
-        setCategories(list);
-        setCatalog(readCatalogView(location));
-      })
-      .catch((err) => {
-        if (!cancelled) logSilentFailure("Load categories", err);
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
-        setRefreshing(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // `location` is read on focus below; the mount load keys on the reload nonce only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reloadNonce]);
-
-  // Re-read the counts on every focus: Home may have resolved the nearby filter (or the location changed) meanwhile.
+  // Runs on focus, on a new location and on every reload: the categories (60-min cache) and what is in stock nearby
+  // (5-min cache). A view of another location is never shown (`current` below), so nothing has to be cleared here.
   useFocusEffect(
     useCallback(() => {
-      setCatalog(readCatalogView(location));
-    }, [location]),
+      if (!isHydrated) return undefined;
+      let cancelled = false;
+      const force = reloadNonce !== forcedNonceRef.current;
+      forcedNonceRef.current = reloadNonce;
+      const load = async () => {
+        const [list, view] = await Promise.all([getAllCategories({ force }), location ? loadCatalogView(location, force) : null]);
+        if (cancelled) return;
+        setCategories(list);
+        setCatalog(view);
+        setFailed(list.length === 0);
+      };
+      load()
+        .catch((err) => {
+          if (cancelled) return;
+          logSilentFailure("Load categories", err);
+          setFailed(true);
+        })
+        .finally(() => {
+          if (!cancelled) setRefreshing(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [isHydrated, location, reloadNonce]),
   );
 
-  const sections = useMemo(() => buildSections(categories, counts), [categories, counts]);
+  const current = location && catalog?.key === locationKeyOf(location) ? catalog : null;
+  const loading = !isHydrated || (location != null && !failed && (!current || categories.length === 0));
+  const counts = current?.counts;
+  const sections = useMemo(() => (counts ? buildSections(categories, counts) : []), [categories, counts]);
   const showSkeleton = useForceSkeleton(loading);
   const slow = useSlowLoad(showSkeleton);
-  // getAllCategories never rejects (it falls back to the cache or []), so "offline with nothing to show" is the
-  // one signal that an empty list is a failed load rather than an empty catalogue.
-  const online = useIsOnline();
-
   const onRefresh = useCallback(() => {
     feedback.tapSound();
     setRefreshing(true);
@@ -200,7 +197,7 @@ export default function CategoriesScreen() {
   }, []);
 
   const retry = useCallback(() => {
-    setLoading(true);
+    setFailed(false);
     setReloadNonce((n) => n + 1);
   }, []);
 
@@ -250,15 +247,23 @@ export default function CategoriesScreen() {
               <PhotoCard
                 slot="headerCategories"
                 title="Shop every aisle"
-                // The radius line only when the tiles really are the nearby view; over the global list it would be untrue.
-                subtitle={nearby ? "From stores within 4 km" : undefined}
+                subtitle="From stores within 4 km"
                 height={HEADER_CARD_HEIGHT}
                 priority="high"
                 testID="categories-header-card"
               />
             </View>
           ) : null}
-          {sections.length === 0 && !online ? (
+          {!location ? (
+            <EmptyState
+              fill
+              iconWrap
+              icon="map-marker-outline"
+              title="Set your location"
+              text="We'll show what shops near you have in stock"
+              action={{ label: "Choose location", onPress: openLocation }}
+            />
+          ) : sections.length === 0 && failed ? (
             <EmptyState
               fill
               tone="error"
@@ -267,14 +272,23 @@ export default function CategoriesScreen() {
               text="Check your connection and try again"
               action={{ label: "Retry", onPress: retry }}
             />
+          ) : sections.length === 0 && current?.noStores ? (
+            <EmptyState
+              fill
+              iconWrap
+              icon="storefront-outline"
+              title="No stores near you"
+              text="Try a different address within 4 km of a store"
+              action={{ label: "Change location", onPress: openLocation }}
+            />
           ) : sections.length === 0 ? (
             <EmptyState
               fill
               iconWrap
               sprout
               icon="view-grid-outline"
-              title="No categories yet"
-              text="Check back soon for new categories"
+              title="Nothing in stock right now"
+              text="Pull down to refresh, or try again in a moment"
               action={{ label: "Retry", onPress: retry }}
             />
           ) : (
@@ -287,7 +301,7 @@ export default function CategoriesScreen() {
                       key={category.id}
                       category={category}
                       tintIndex={tintIndex}
-                      count={counts ? getCountForCategoryName(category.name, counts) : undefined}
+                      count={counts ? getCountForCategoryName(category.name, counts) : 0}
                     />
                   ))}
                 </View>
@@ -303,8 +317,7 @@ export default function CategoriesScreen() {
 // ─── Tile ─────────────────────────────────────────────────────────────────────
 
 /**
- * 25 % column: square tinted image wrap (`aspectRatio 1`, r14, no shadow — the clip is safe on Android because the
- * tile is flat) with the category art or the index-based fallback glyph, then a 12/600 two-line label. Press scale
+ * 25 % column: `CategoryArt`, a 12/600 two-line label and how many items are in stock nearby. Press scale
  * 0.97 (`motion.scale.tile`), pressed face C.border, silent (navigation). No press-in warm-up (rev. 2): the category
  * screen seeds itself from the memory catalog instead.
  */
@@ -315,10 +328,9 @@ const CategoryTile = React.memo(function CategoryTile({
 }: {
   category: Category;
   tintIndex: number;
-  count?: number;
+  count: number;
 }) {
-  const uri = cdnImage(category.image_url, TILE_IMAGE_WIDTH_HINT);
-  const label = count != null ? `${category.name}, ${count} ${count === 1 ? "product" : "products"}` : category.name;
+  const countText = `${count} ${count === 1 ? "item" : "items"}`;
 
   return (
     <PressableScale
@@ -326,30 +338,18 @@ const CategoryTile = React.memo(function CategoryTile({
       onPress={() => openCategory(category.slug)}
       pressedStyle={styles.tilePressed}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={`${category.name}, ${countText}`}
       accessibilityHint="Opens the category"
       style={styles.tile}
       innerStyle={styles.tileInner}
       testID={`categories-tile-${category.id}`}
     >
-      <View style={[styles.tileImageWrap, { backgroundColor: categoryTint(tintIndex) }]}>
-        {uri ? (
-          <Image
-            source={{ uri }}
-            style={styles.tileImage}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={motion.imageFade}
-            recyclingKey={category.id}
-            priority="low"
-            accessibilityIgnoresInvertColors
-          />
-        ) : (
-          <MaterialCommunityIcons name={categoryFallbackIcon(tintIndex)} size={TILE_GLYPH} color={C.primaryDark} />
-        )}
-      </View>
+      <CategoryArt id={category.id} name={category.name} imageUrl={category.image_url} index={tintIndex} />
       <Text style={styles.tileLabel} numberOfLines={2} maxFontSizeMultiplier={1.3}>
         {category.name}
+      </Text>
+      <Text style={styles.tileCount} numberOfLines={1} maxFontSizeMultiplier={1.3}>
+        {countText}
       </Text>
     </PressableScale>
   );
@@ -370,9 +370,7 @@ function CategoriesSkeleton() {
           <View style={styles.grid}>
             {SKELETON_TILES.map((i) => (
               <View key={i} style={[styles.tile, styles.tileInner]}>
-                <View style={styles.tileImageWrap}>
-                  <Skeleton width="100%" height="100%" radius={radius.xxl} />
-                </View>
+                <Skeleton width="100%" height="auto" radius={radius.card} style={styles.skeletonArt} />
                 <Skeleton width="60%" height={12} />
               </View>
             ))}
@@ -401,24 +399,15 @@ const styles = StyleSheet.create({
   grid: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: layout.gutter - 4 },
 
   tile: { width: "25%" },
-  tileInner: { alignItems: "center", paddingHorizontal: 4, paddingVertical: 8, gap: 8, borderRadius: radius.xxl },
+  tileInner: { alignItems: "center", paddingHorizontal: 4, paddingVertical: 8, gap: 4, borderRadius: radius.card },
   tilePressed: { backgroundColor: C.border },
-  // Clips the cover image to r14; flat (no shadow), so the clip is safe on Android (MAP §7.4).
-  tileImageWrap: {
-    width: "100%",
-    aspectRatio: 1,
-    borderRadius: radius.xxl,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tileImage: { ...StyleSheet.absoluteFillObject },
+  skeletonArt: { aspectRatio: 1 },
   tileLabel: {
     fontFamily: fontFamily.semibold,
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: 15,
     color: C.text,
     textAlign: "center",
-    minHeight: 32,
   },
+  tileCount: { fontFamily: fontFamily.regular, fontSize: 11, lineHeight: 14, color: C.textSub, textAlign: "center" },
 });

@@ -2,9 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ORDER_STATUSES, TERMINAL_STATUSES } from '../constants/orderStatus';
 import type { CartItem } from '../context/CartContext';
-import { apiFetch, getApiErrorCode, isTimeoutError, type ApiFetchOptions } from './apiClient';
+import { apiFetch, getApiErrorCode, getApiErrorStatus, type ApiFetchOptions } from './apiClient';
 import { getDevFlag } from './devFlags';
 import { logSilentFailure } from './logSilentFailure';
+import { sendOnTwoChannels, type ChannelOutcome } from './orderChannels';
 import { getMemoryHomeCache, type Product } from './productService';
 import { isPieceUnit, maxPieces, piecePrice, pieceUnitLabel } from './looseQuantity';
 import { isLooseOrderLine } from './quantityFormat';
@@ -378,6 +379,43 @@ type PlaceOrderResponse = {
   created_at?: string;
 };
 
+// ─── The two order channels ───────────────────────────────────────────────────
+// Orders are placed on a server function that does nothing else, so they never wait behind the polling of the
+// customer, shop, rider and admin apps. The main API places them too (same code, same one-order-per-key guard) and
+// takes over when the first is slow, unreachable, or not deployed yet (404).
+const CHECKOUT_PLACE_PATH = '/api/checkout/place';
+const CHECKOUT_READY_PATH = '/api/checkout/ready';
+const MAIN_PLACE_PATH = '/api/orders/place';
+/** No answer from the first channel after this long: ask the second as well. */
+const PLACE_HEDGE_MS = 5_000;
+/** The longest "Placing order" can last before the customer is told to check My Orders (it was 60 s). */
+const PLACE_DEADLINE_MS = 30_000;
+/** A server instance stays up for minutes; no need to wake it on every focus. */
+const CHECKOUT_WARM_EVERY_MS = 60_000;
+
+/** The server answered 404 for the checkout channel: an older backend. Forgotten on the next app start. */
+let checkoutChannelMissing = false;
+let checkoutWarmedAt = 0;
+
+/** Wakes the order channel when checkout opens, so the first request of the day is not a cold start. Never rejects. */
+export async function warmCheckoutChannel(): Promise<void> {
+  if (checkoutChannelMissing || Date.now() - checkoutWarmedAt < CHECKOUT_WARM_EVERY_MS) return;
+  checkoutWarmedAt = Date.now();
+  try {
+    await apiFetch(CHECKOUT_READY_PATH, { auth: false, timeoutMs: 8_000 });
+  } catch (err) {
+    if (getApiErrorStatus(err) === 404) checkoutChannelMissing = true;
+    logSilentFailure('Warm checkout channel', err);
+  }
+}
+
+function classifyPlaceError(err: unknown): ChannelOutcome {
+  if (getApiErrorCode(err) === 'ORDER_IN_PROGRESS') return 'pending';
+  const status = getApiErrorStatus(err);
+  // 404 = this backend has no such channel; 5xx and no status (timeout, offline) = no usable answer.
+  return status != null && status >= 400 && status < 500 && status !== 404 ? 'refused' : 'unreachable';
+}
+
 // Places an order via the backend's `/api/orders/place` endpoint — the
 // authenticated (requireCustomer), server-trusted checkout pipeline shared
 // with the website. The backend re-derives item prices from `master_products`,
@@ -396,8 +434,8 @@ export function newCheckoutKey(): string {
 /**
  * `idempotencyKey` names this checkout attempt. The backend places at most one order per key
  * (utils/orderPlacementGuard): a repeat with the same key waits for the first request and is answered with ITS
- * order. That is what makes a timeout safe to retry: when no answer came back in time the server may still be
- * placing the order, so the request is sent once more with the same key instead of telling the customer it failed.
+ * order. That is what makes it safe to send the request on two channels (lib/orderChannels.ts) and to ask again
+ * when no answer came back, instead of telling the customer it failed.
  */
 export async function createOrder(input: CreateOrderInput, opts?: { idempotencyKey?: string }): Promise<Order> {
   // Delivery instructions still don't have a dedicated column, so they stay
@@ -453,16 +491,24 @@ export async function createOrder(input: CreateOrderInput, opts?: { idempotencyK
     }),
   };
 
-  let order: PlaceOrderResponse;
-  try {
-    order = await apiFetch<PlaceOrderResponse>('/api/orders/place', request);
-  } catch (err) {
-    // No answer in time, or the server says the first request is still running: ask again with the same key.
-    const retryable = !!key && (isTimeoutError(err) || getApiErrorCode(err) === 'ORDER_IN_PROGRESS');
-    if (!retryable) throw err;
-    logSilentFailure('[ORDER] place: no answer, asking again with the same key', err);
-    order = await apiFetch<PlaceOrderResponse>('/api/orders/place', request);
-  }
+  const place = (path: string) => (timeoutMs: number) => apiFetch<PlaceOrderResponse>(path, { ...request, timeoutMs });
+  // Without a key a repeat could place a second order, so it goes out once.
+  const order = key
+    ? await sendOnTwoChannels<PlaceOrderResponse>({
+        first: (timeoutMs) =>
+          checkoutChannelMissing
+            ? place(MAIN_PLACE_PATH)(timeoutMs)
+            : place(CHECKOUT_PLACE_PATH)(timeoutMs).catch((err: unknown) => {
+                if (getApiErrorStatus(err) === 404) checkoutChannelMissing = true;
+                logSilentFailure('[ORDER] place: checkout channel', err);
+                throw err;
+              }),
+        second: place(MAIN_PLACE_PATH),
+        classify: classifyPlaceError,
+        hedgeMs: PLACE_HEDGE_MS,
+        deadlineMs: PLACE_DEADLINE_MS,
+      })
+    : await apiFetch<PlaceOrderResponse>(MAIN_PLACE_PATH, request);
 
   const placedOrder: Order = {
     id: String(order.id),

@@ -373,7 +373,7 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
         // a 401 on a call made with no token at all just means "this needs auth",
         // not "your session died," and shouldn't force-clear/redirect a guest.
         if (token) onSessionExpired?.();
-        throw new Error('Session expired. Please log in again.');
+        throw apiError('Session expired. Please log in again.', status, body.code);
       } else if (status === 403) {
         // Previously always overridden with a generic "Access denied" string,
         // discarding whatever the backend actually said — including
@@ -389,7 +389,7 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
         }
         throw apiError(message, status, body.code);
       } else if (status === 404) {
-        throw new Error('Resource not found.');
+        throw apiError('Resource not found.', status, body.code);
       } else if (status >= 500) {
         throw apiError(SERVER_ERROR_MESSAGE, status, body.code);
       }
