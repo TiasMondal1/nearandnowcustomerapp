@@ -148,7 +148,10 @@ export default function CategoriesScreen() {
   // SWR seed (MAP §2.6 #27): the cached category list and the memory catalog paint on the first frame.
   const [categories, setCategories] = useState<Category[]>(() => peekCategories() ?? []);
   const [catalog, setCatalog] = useState<CatalogView | null>(() => peekCatalogView(location));
-  const [failed, setFailed] = useState(false);
+  // The location whose load failed. Kept with its location, so changing address shows the skeleton, not the old error.
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const key = location ? locationKeyOf(location) : null;
+  const failed = key !== null && failedKey === key;
   const [refreshing, setRefreshing] = useState(false);
   // 0 = the mount load (cache hit); every bump is a user-driven reload that forces the network.
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -167,13 +170,13 @@ export default function CategoriesScreen() {
         if (cancelled) return;
         setCategories(list);
         setCatalog(view);
-        setFailed(list.length === 0);
+        setFailedKey(list.length === 0 ? key : null);
       };
       load()
         .catch((err) => {
           if (cancelled) return;
           logSilentFailure("Load categories", err);
-          setFailed(true);
+          setFailedKey(key);
         })
         .finally(() => {
           if (!cancelled) setRefreshing(false);
@@ -181,10 +184,10 @@ export default function CategoriesScreen() {
       return () => {
         cancelled = true;
       };
-    }, [isHydrated, location, reloadNonce]),
+    }, [isHydrated, key, location, reloadNonce]),
   );
 
-  const current = location && catalog?.key === locationKeyOf(location) ? catalog : null;
+  const current = location && catalog?.key === key ? catalog : null;
   const loading = !isHydrated || (location != null && !failed && (!current || categories.length === 0));
   const counts = current?.counts;
   const sections = useMemo(() => (counts ? buildSections(categories, counts) : []), [categories, counts]);
@@ -197,7 +200,7 @@ export default function CategoriesScreen() {
   }, []);
 
   const retry = useCallback(() => {
-    setFailed(false);
+    setFailedKey(null);
     setReloadNonce((n) => n + 1);
   }, []);
 

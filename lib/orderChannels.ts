@@ -6,15 +6,20 @@
 //  - the second channel starts after `hedgeMs` without an answer, or at once when the first one fails to answer;
 //  - a refusal ("prices changed", "out of stock") is final, but never reported while the other channel is still
 //    working: the customer must not read "Order failed" for an order the other channel is about to place;
-//  - "still being placed" and lost answers are asked again until `deadlineMs`, which bounds the whole wait.
+//  - "still being placed" and lost answers are asked again until `deadlineMs`, which bounds the whole wait;
+//  - giving up reports the failure that says most about the order: one that may exist is never reported as a plain
+//    "you are offline" because the phone went offline afterwards.
 
-export type ChannelOutcome = 'refused' | 'pending' | 'unreachable';
+export type ChannelOutcome = 'refused' | 'pending' | 'unanswered' | 'unreachable';
 
 export type TwoChannelOptions<T> = {
   /** `timeoutMs` is what is left of the overall deadline. */
   first: (timeoutMs: number) => Promise<T>;
   second: (timeoutMs: number) => Promise<T>;
-  /** refused = the server said no · pending = the order is still being placed · unreachable = no usable answer. */
+  /**
+   * refused = the server said no · pending = the order is still being placed · unanswered = sent, but no answer came in
+   * time, so the order may exist · unreachable = no usable answer (offline, server down).
+   */
   classify: (error: unknown) => ChannelOutcome;
   hedgeMs: number;
   deadlineMs: number;
@@ -24,7 +29,9 @@ export type TwoChannelOptions<T> = {
 
 /** An attempt started with less than this left could not finish. */
 const MIN_ATTEMPT_MS = 1000;
-/** Failed attempts in a row (offline, server down) before giving up early. */
+/** Which failure to report when giving up: a higher one outlives a later, lower one. */
+const SAYS_MORE = { unreachable: 0, unanswered: 1, pending: 2 } as const;
+/** Failed attempts (offline, no answer, server down) before giving up early. */
 const MAX_UNREACHABLE = 3;
 
 export function sendOnTwoChannels<T>(options: TwoChannelOptions<T>): Promise<T> {
@@ -36,7 +43,7 @@ export function sendOnTwoChannels<T>(options: TwoChannelOptions<T>): Promise<T> 
     let running = 0;
     let secondStarted = false;
     let unreachable = 0;
-    let sawPending = false;
+    let lastSays = 0;
     let refusal: { error: unknown } | null = null;
     let lastError: unknown;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -71,10 +78,11 @@ export function sendOnTwoChannels<T>(options: TwoChannelOptions<T>): Promise<T> 
       if (settled) return;
       const outcome = classify(error);
       if (outcome === 'refused') refusal ??= { error };
-      // "Still being placed" outlives a later offline error: the order may exist, and that is what must be said.
-      else if (outcome === 'pending' || !sawPending) lastError = error;
-      if (outcome === 'pending') sawPending = true;
-      if (outcome === 'unreachable') unreachable += 1;
+      else if (SAYS_MORE[outcome] >= lastSays) {
+        lastSays = SAYS_MORE[outcome];
+        lastError = error;
+      }
+      if (outcome === 'unreachable' || outcome === 'unanswered') unreachable += 1;
       if (running > 0) return; // the other channel may still place it
       if (refusal) {
         const { error: said } = refusal;

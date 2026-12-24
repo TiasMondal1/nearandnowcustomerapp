@@ -7,55 +7,12 @@
  *    right after a correct login code ("The specified child already has a parent").
  * 2. /phone says that new accounts need an email, and still lets existing customers log in without one.
  *
- * The .tsx files are compiled in memory and run against small stand-ins for the native modules. This checks the
- * view structure our code asks for; it does not run Android.
+ * See scripts/testKit.js for how the app's files are run. This checks the view structure our code asks for; it does
+ * not run Android.
  */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const ts = require("typescript");
-
-const ROOT = path.join(__dirname, "..");
-const flatten = (style) =>
-  Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : style && typeof style === "object" ? style : {};
-
-const reactNative = {
-  ActivityIndicator: "ActivityIndicator",
-  Image: "Image",
-  Text: "Text",
-  View: "View",
-  Platform: { OS: "android", select: (o) => o.android ?? o.default },
-  StyleSheet: { create: (s) => s, flatten, hairlineWidth: 1, absoluteFillObject: { position: "absolute" } },
-};
-
-/** Compiles and runs one app file. Imports come from `stubs`; `constants/` files are loaded for real. */
-function load(file, stubs = {}) {
-  const { outputText } = ts.transpileModule(fs.readFileSync(path.join(ROOT, file), "utf8"), {
-    fileName: file,
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-  });
-  const requireFrom = (id) => {
-    if (id in stubs) return stubs[id];
-    if (id === "react-native") return reactNative;
-    if (id === "react" || id === "react/jsx-runtime") return require(id);
-    if (id.endsWith(".png")) return 1;
-    const target = id.startsWith(".") ? path.join(path.dirname(file), id) : "";
-    if (target.startsWith("constants" + path.sep)) return load(`${target}.ts`);
-    throw new Error(`${file} imports "${id}": add a stand-in for it in scripts/login.test.js`);
-  };
-  const mod = { exports: {} };
-  new Function("module", "exports", "require", outputText)(mod, mod.exports, requireFrom);
-  return mod.exports;
-}
-
-const childrenOf = (el) => [el.props.children].flat(Infinity).filter((c) => c && typeof c === "object");
-const findAll = (el, match) => [...(match(el) ? [el] : []), ...childrenOf(el).flatMap((c) => findAll(c, match))];
+const { childrenOf, findAll, flatten, load } = require("./testKit");
 
 // --- 1. The button -----------------------------------------------------------------------------------------------
 

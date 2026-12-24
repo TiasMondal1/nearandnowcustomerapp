@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit",
     "doctor": "npx expo-doctor",
     "routes:types": "EXPO_ROUTER_APP_ROOT=$PWD/app node -e \"require('expo-router/build/typed-routes').regenerateDeclarations('.expo/types')\"",
-    "test": "node --test scripts/login.test.js",
+    "test": "node --test scripts/login.test.js scripts/checkout.test.js",
     "check": "npm run routes:types && npm run typecheck && npm run lint && npm test",
     "docs:dev-flags": "node scripts/gen-dev-flags-doc.js",
     "docs:dev-flags:check": "node scripts/gen-dev-flags-doc.js --check",

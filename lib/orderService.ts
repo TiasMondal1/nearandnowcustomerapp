@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ORDER_STATUSES, TERMINAL_STATUSES } from '../constants/orderStatus';
 import type { CartItem } from '../context/CartContext';
-import { apiFetch, getApiErrorCode, getApiErrorStatus, type ApiFetchOptions } from './apiClient';
+import { apiFetch, getApiErrorCode, getApiErrorStatus, isTimeoutError, type ApiFetchOptions } from './apiClient';
 import { getDevFlag } from './devFlags';
 import { logSilentFailure } from './logSilentFailure';
 import { sendOnTwoChannels, type ChannelOutcome } from './orderChannels';
@@ -411,8 +411,9 @@ export async function warmCheckoutChannel(): Promise<void> {
 
 function classifyPlaceError(err: unknown): ChannelOutcome {
   if (getApiErrorCode(err) === 'ORDER_IN_PROGRESS') return 'pending';
+  if (isTimeoutError(err)) return 'unanswered';
   const status = getApiErrorStatus(err);
-  // 404 = this backend has no such channel; 5xx and no status (timeout, offline) = no usable answer.
+  // 404 = this backend has no such channel; 5xx and no status (offline) = no usable answer.
   return status != null && status >= 400 && status < 500 && status !== 404 ? 'refused' : 'unreachable';
 }
 
