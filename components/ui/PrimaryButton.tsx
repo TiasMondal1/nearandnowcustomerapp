@@ -165,7 +165,12 @@ export function PrimaryButton({
       pressedStyle={{ backgroundColor: v.pressed }}
       testID={testID}
     >
-      <View style={[styles.content, gapStyle, loading && styles.hidden]}>
+      {/* `collapsable={false}` stops an Android crash; do not remove it. A plain View has no native view of its own
+          until something like `opacity: 0` gives it one, so without it every `loading` change moved the label between
+          this View and the face. If the screen was closing at that moment (verify the code -> next screen),
+          react-native-screens had already pinned the label to its old parent and Android threw "The specified child
+          already has a parent". Guarded by scripts/login.test.js. */}
+      <View collapsable={false} style={[styles.content, gapStyle, loading && styles.hidden]}>
         {icon ? <MaterialCommunityIcons name={icon} size={glyph} color={v.color} /> : null}
         <Text style={[labelStyle, { color: v.color }, textStyle]} maxFontSizeMultiplier={1.3} numberOfLines={1}>
           {label}

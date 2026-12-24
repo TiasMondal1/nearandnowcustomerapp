@@ -1,6 +1,7 @@
 // Phone login (BP-37 / U36). White, logo 160, one underline `Input` with a +91 prefix that autofocuses, an
-// optional email `Input` (captured, not verified — see the comment on `validate`), inline validation and
-// request errors instead of Alerts, and a silent lg "Continue" (the OTP screen plays the result).
+// email `Input` that only new accounts must fill in (captured, not verified — see the comment on `validate`),
+// inline validation and request errors instead of Alerts, and a silent lg "Continue" (the OTP screen plays the
+// result).
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useRef, useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
@@ -144,7 +145,7 @@ export default function PhoneScreen() {
               variant="underline"
               value={email}
               onChangeText={handleEmailChange}
-              placeholder="Email address (optional)"
+              placeholder="Email (needed for new accounts)"
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
@@ -155,7 +156,7 @@ export default function PhoneScreen() {
               shakeTrigger={emailShake}
               textContentType="emailAddress"
               autoComplete="email"
-              accessibilityLabel="Email address"
+              accessibilityLabel="Email address, needed for new accounts"
               containerStyle={styles.field}
             />
           </View>
