@@ -7,7 +7,7 @@
 import { FlashList, type ListRenderItemInfo } from "@shopify/flash-list";
 import { router, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { InteractionManager, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { InteractionManager, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 
 import {
   Chip,
@@ -39,6 +39,8 @@ import { getNearbyProductFilter, peekNearbyProductFilter } from "../../lib/store
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const NUM_COLUMNS = 3;
+/** Under this width three columns leave no room for the ADD control and the price: two instead. */
+const THREE_COLUMN_MIN_WIDTH = 340;
 /** Skeleton: three rows of three grid twins. */
 const SKELETON_CELLS = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
 /** FlashList render-ahead in px (speed-and-ease #13). */
@@ -101,6 +103,10 @@ function browseCategories(): void {
   router.dismissTo("/(tabs)/categories");
 }
 
+function chooseLocation(): void {
+  router.push("/select-location");
+}
+
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 export default function CategorySlugScreen() {
@@ -108,6 +114,7 @@ export default function CategorySlugScreen() {
   const { location, isHydrated } = useLocation();
   const eta = useDeliveryEta();
   const cartBarFootprint = useCartBarFootprint();
+  const columns = useWindowDimensions().width < THREE_COLUMN_MIN_WIDTH ? 2 : NUM_COLUMNS;
   const inhibitSortChips = useDevFlag("Dev_Category_inhibit_SortChips");
 
   // SWR seed (MAP §2.6 #27): category + products from memory so a warm app paints the grid on the first frame.
@@ -235,7 +242,7 @@ export default function CategorySlugScreen() {
         testID="category-header"
       />
 
-      <SkeletonFade loading={showSkeleton} skeleton={<CategorySkeleton slow={slow} onRetry={retry} />}>
+      <SkeletonFade loading={showSkeleton} skeleton={<CategorySkeleton columns={columns} slow={slow} onRetry={retry} />}>
         {error ? (
           <EmptyState
             fill
@@ -244,6 +251,16 @@ export default function CategorySlugScreen() {
             title={error}
             text="Check your connection and try again"
             action={{ label: "Retry", onPress: retry }}
+          />
+        ) : isEmpty && !location ? (
+          // Without an address no shop can be matched: say that, not "nothing here".
+          <EmptyState
+            fill
+            iconWrap
+            icon="map-marker-outline"
+            title="Set your location"
+            text="We'll show what shops near you have in stock"
+            action={{ label: "Choose location", onPress: chooseLocation }}
           />
         ) : isEmpty ? (
           <EmptyState
@@ -260,11 +277,12 @@ export default function CategorySlugScreen() {
           <>
             {inhibitSortChips ? null : <SortChips value={sort} onChange={setSort} />}
             <FlashList
+              key={columns}
               data={sorted}
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}
-              numColumns={NUM_COLUMNS}
+              numColumns={columns}
               drawDistance={DRAW_DISTANCE}
               contentContainerStyle={listContent}
               showsVerticalScrollIndicator={false}
@@ -330,13 +348,13 @@ const SortChip = React.memo(function SortChip({
 // ─── Skeleton ─────────────────────────────────────────────────────────────────
 
 /** Nine `SkeletonProductCard variant="grid"` twins in the real cell geometry; the slow hint + Retry sit outside the progressbar wrapper so the button stays reachable. */
-function CategorySkeleton({ slow, onRetry }: { slow: boolean; onRetry: () => void }) {
+function CategorySkeleton({ columns, slow, onRetry }: { columns: number; slow: boolean; onRetry: () => void }) {
   return (
     <View style={styles.skeletonRoot}>
       <SkeletonScreen label="Loading products…">
         <View style={styles.skeletonGrid}>
           {SKELETON_CELLS.map((i) => (
-            <View key={i} style={[styles.cell, styles.skeletonCell]}>
+            <View key={i} style={[styles.cell, { width: `${100 / columns}%` }]}>
               <SkeletonProductCard variant="grid" />
             </View>
           ))}
@@ -358,7 +376,7 @@ function CategorySkeleton({ slow, onRetry }: { slow: boolean; onRetry: () => voi
 
 const styles = StyleSheet.create({
   // FlashList enforces the cell width (listWidth / 3); the card fills it and the cell carries the gutters (C3).
-  cell: { paddingHorizontal: 4, paddingBottom: 8 },
+  cell: { paddingHorizontal: 4, paddingBottom: 12 },
   card: { width: "100%" },
 
   // RN's horizontal ScrollView defaults to flexGrow 1; pinned to its content height so the grid below keeps flex 1.
@@ -368,7 +386,6 @@ const styles = StyleSheet.create({
 
   skeletonRoot: { flex: 1, overflow: "hidden" },
   skeletonGrid: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 12, paddingTop: 8 },
-  skeletonCell: { width: `${100 / NUM_COLUMNS}%` },
   slow: { alignItems: "center", gap: 8, paddingHorizontal: layout.gutter, paddingVertical: 16 },
   slowText: { fontFamily: fontFamily.medium, fontSize: 12, lineHeight: 16, color: C.textSub, textAlign: "center" },
 });

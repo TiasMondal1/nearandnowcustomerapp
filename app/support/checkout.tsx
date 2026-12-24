@@ -85,6 +85,7 @@ import {
   getOrderPaymentStatus,
   invalidateOrders,
   newCheckoutKey,
+  warmCheckoutChannel,
   type Order,
 } from "../../lib/orderService";
 import { getPaymentSelection, subscribePaymentSelection } from "../../lib/paymentSelection";
@@ -313,6 +314,8 @@ export default function CheckoutScreen() {
     }
   }, []);
   useFocusEffect(revalidatePrices);
+  // Wake the order channel while the customer reviews the cart (never rejects; at most once a minute).
+  useFocusEffect(useCallback(() => { void warmCheckoutChannel(); }, []));
   // The wallet-shortfall helper is stale the moment the method changes or the user returns (from /wallet with a
   // top-up, say); it used to stick until the next Pay tap (W3 R2-08).
   useEffect(() => subscribePaymentSelection((s) => { if (s.mode !== "wallet") setWalletHint(null); }), []);
@@ -855,21 +858,21 @@ export default function CheckoutScreen() {
         // selection time on the payment-options screen — a customer who
         // picked Wallet there and then changed their cart (pushing the total
         // past their balance) could otherwise still submit with a doomed
-        // selection. The cached balance paints the check instantly; the
-        // network read is the truth when it answers.
+        // selection. A balance we already know covers it goes straight on: the
+        // server refuses the debit anyway if it has since dropped.
         let balance = peekWalletBalance();
-        try {
-          // 3 s at most: this is a courtesy check (the debit itself is refused by the server when the balance is
-          // short), and it used to hold "Place order" for up to 30 s on a slow link before the order even started.
-          const cachedBalance = balance;
-          balance = await Promise.race([
-            getWalletBalance({ force: true }),
-            new Promise<number | undefined>((resolve) => setTimeout(() => resolve(cachedBalance), 3000)),
-          ]);
-        } catch (err) {
-          // Balance check itself failed (network blip) — fall through and
-          // let the actual payOrderWithWallet call be the source of truth.
-          logSilentFailure("Wallet balance before checkout", err);
+        if (balance === undefined || balance < finalPayable) {
+          try {
+            const cachedBalance = balance;
+            balance = await Promise.race([
+              getWalletBalance({ force: true }),
+              new Promise<number | undefined>((resolve) => setTimeout(() => resolve(cachedBalance), 3000)),
+            ]);
+          } catch (err) {
+            // Balance check itself failed (network blip) — fall through and
+            // let the actual payOrderWithWallet call be the source of truth.
+            logSilentFailure("Wallet balance before checkout", err);
+          }
         }
         if (balance !== undefined && balance < finalPayable) {
           const hint = `Insufficient wallet balance (${formatMoney(balance)}) — add money or pick another method`;

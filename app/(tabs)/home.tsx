@@ -1,8 +1,8 @@
 // codename: kepler
 // Home — the Blinkit feed, composed from components/home/* (W2-home-screen · CONTRACTS §4.18 · design/blinkit-parity
 // §3.1). One FlashList of typed items: TabHeader (atlas + antares ETA hero) → sticky SearchBand + category chip strip
-// (lyra) → photo banners (deneb) → 8 tiles + "All categories" → "Frequently bought" rail → photo aisle tiles → one
-// rail per category with "See all", with a trust row and two photo cards between rails → end stamp. The Home-only cart pill is GONE (cyan: the global CartBar is mounted once in the root
+// (lyra) → photo banners (deneb) → 7 tiles + "All categories" → "Frequently bought" and "Deals near you" → photo aisle tiles → one
+// rail per category of 3+ products with "See all" (smaller ones share "More to explore"), with a trust row and two photo cards between rails → end stamp. The Home-only cart pill is GONE (cyan: the global CartBar is mounted once in the root
 // layout and lifts over the active-orders banner through `setCartBarExtraBottom`). The account sheet is mounted by
 // its provider; the avatar calls `useProfileMenu().open`. Android back asks before exiting (zephyr). No local
 // palette (boreal). Loading is `HomeSkeleton` (onyx).
@@ -49,6 +49,7 @@ import { HOME_ITEM_SIZE, HomeSkeleton } from "../../components/home/HomeSkeleton
 import { HomeTrust } from "../../components/home/HomeTrust";
 import { ProductRail } from "../../components/home/ProductRail";
 import {
+  discountPercent,
   EmptyState,
   notify,
   PressableScale,
@@ -127,6 +128,12 @@ const BACK_EXIT_WINDOW_MS = 2000;
 const SCROLL_IDLE_MS = 250;
 /** Cards per category rail and in the "Frequently bought" rail. */
 const RAIL_LENGTH = 10;
+/** A category gets its own rail from this many products; smaller ones share "More to explore" at the end. */
+const MIN_RAIL_PRODUCTS = 3;
+/** "Deals near you" lists discounts from this percentage up. */
+const DEAL_MIN_PCT = 5;
+/** Above this the MRP is a typing mistake (a ₹120 item with an MRP of ₹1.2 crore), not a deal to lead with. */
+const DEAL_MAX_PCT = 90;
 /** `getPopularProducts` candidates scanned for the nearby-only "Frequently bought" fallback. */
 const POPULAR_CANDIDATES = 50;
 /** Legacy 2×3 blocks under `Dev_Home_inhibit_Rails`. */
@@ -178,6 +185,8 @@ type HomeListItem =
   | { kind: "banners"; banners: Banner[] }
   | { kind: "catTileGrid"; categories: Category[]; counts: Record<string, number>; capped: boolean }
   | { kind: "freqBought"; products: Product[] }
+  | { kind: "deals"; products: Product[] }
+  | { kind: "moreRail"; products: Product[] }
   | { kind: "aisles"; signature: string; aisles: HomeAisle[] }
   | { kind: "trust" }
   | { kind: "promo"; id: HomePromoId }
@@ -343,6 +352,10 @@ const keyExtractor = (item: HomeListItem): string => {
       return "tiles";
     case "freqBought":
       return "freq";
+    case "deals":
+      return "deals";
+    case "moreRail":
+      return "more";
     case "aisles":
       return "aisles";
     case "trust":
@@ -800,10 +813,13 @@ export default function HomeScreen() {
     return out;
   }, [view]);
 
-  const categoriesWithProducts = useMemo(
-    () => categories.filter((c) => getCountForCategoryName(c.name, counts) > 0),
-    [categories, counts],
-  );
+  // Only categories with something to buy nearby; the well-stocked ones first (admin order kept within each part),
+  // so the tiles, chips and rails never open on a one-item category.
+  const categoriesWithProducts = useMemo(() => {
+    const stocked = categories.filter((c) => getCountForCategoryName(c.name, counts) > 0);
+    const full = stocked.filter((c) => getCountForCategoryName(c.name, counts) >= MIN_RAIL_PRODUCTS);
+    return [...full, ...stocked.filter((c) => getCountForCategoryName(c.name, counts) < MIN_RAIL_PRODUCTS)];
+  }, [categories, counts]);
 
   /** Per category id (CategoryTileGrid reads it into the tile's accessibility label). */
   const tileCounts = useMemo(() => {
@@ -821,27 +837,38 @@ export default function HomeScreen() {
     return map;
   }, [view]);
 
-  /** Frequently bought: the customer's own top products that are nearby, else the most popular nearby products. */
+  /** Frequently bought: the customer's own top nearby products, topped up with the most popular ones to a full rail. */
   const frequentlyBought = useMemo(() => {
-    if (viewById.size === 0) return EMPTY_PRODUCTS;
-    const personalised: Product[] = [];
-    for (const id of userTopProductIds) {
-      const p = viewById.get(id);
-      if (p) personalised.push(p);
-      if (personalised.length >= RAIL_LENGTH) break;
-    }
-    if (personalised.length > 0) return personalised;
+    const picked = new Map<string, Product>();
+    const add = (p: Product | undefined) => {
+      if (p && picked.size < RAIL_LENGTH) picked.set(p.id, p);
+    };
+    for (const id of userTopProductIds) add(viewById.get(id));
     // Popularity order is precomputed per catalog set by the service; intersect with the nearby view.
-    const popular: Product[] = [];
     for (const p of getPopularProducts(POPULAR_CANDIDATES)) {
-      const nearbyProduct = viewById.get(p.id);
-      if (nearbyProduct) popular.push(nearbyProduct);
-      if (popular.length >= RAIL_LENGTH) break;
+      const nearby = viewById.get(p.id);
+      if (nearby && nearby.in_stock !== false) add(nearby);
     }
-    if (popular.length > 0) return popular;
-    // Cold install (no memory catalog yet): rank the nearby view itself.
-    return Array.from(viewById.values()).sort(comparePopularity).slice(0, RAIL_LENGTH);
+    // Few of those are sold nearby (or no memory catalog yet): rank the nearby view itself.
+    if (picked.size < RAIL_LENGTH) {
+      for (const p of Array.from(viewById.values()).sort(comparePopularity)) if (p.in_stock !== false) add(p);
+    }
+    return picked.size > 0 ? Array.from(picked.values()) : EMPTY_PRODUCTS;
   }, [viewById, userTopProductIds]);
+
+  /** The biggest real discounts nearby (MRP against today's price); no rail when there are too few to fill one. */
+  const deals = useMemo(() => {
+    const out: { product: Product; pct: number }[] = [];
+    for (const product of viewById.values()) {
+      const pct = discountPercent(product.price, product.original_price) ?? 0;
+      if (pct >= DEAL_MIN_PCT && pct <= DEAL_MAX_PCT && product.in_stock !== false) out.push({ product, pct });
+    }
+    if (out.length < MIN_RAIL_PRODUCTS) return EMPTY_PRODUCTS;
+    return out
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, RAIL_LENGTH)
+      .map((d) => d.product);
+  }, [viewById]);
 
   // The "Order your usuals again" card speaks of past items, so it shows only to a shopper who has some: a guest
   // or a first-time shopper would land on the Order again tab's sign-in gate or its empty state.
@@ -887,18 +914,24 @@ export default function HomeScreen() {
 
     if (!inhibitBanners && banners.length > 0) out.push({ kind: "banners", banners });
     out.push({ kind: "catTileGrid", categories: categoriesWithProducts, counts: tileCounts, capped: !inhibitTileCap });
-    if (frequentlyBought.length > 0) out.push({ kind: "freqBought", products: frequentlyBought });
+    if (frequentlyBought.length >= MIN_RAIL_PRODUCTS) out.push({ kind: "freqBought", products: frequentlyBought });
+    if (deals.length > 0) out.push({ kind: "deals", products: deals });
     if (aisleRow.aisles.length >= MIN_AISLES) {
       out.push({ kind: "aisles", signature: aisleRow.signature, aisles: aisleRow.aisles });
     }
 
     // Mid-feed rows go after the rail of a given section. `sectionCount` counts sections actually pushed (the
     // loop skips empty ones); `totalSections` gates each row so it never ends up as the last thing in a short feed.
-    const totalSections = categoriesWithProducts.length;
+    const totalSections = Object.values(tileCounts).filter((n) => n >= MIN_RAIL_PRODUCTS).length;
     let sectionCount = 0;
+    const small: Product[] = [];
     for (const c of categoriesWithProducts) {
       const products = getProductsForCategoryName(c.name, view);
       if (products.length === 0) continue;
+      if (products.length < MIN_RAIL_PRODUCTS && !inhibitRails) {
+        small.push(...products);
+        continue;
+      }
       const slug = c.slug ?? resolveCategorySlug(c.name, categories);
       out.push({ kind: "sectionHeader", categoryId: c.id, categoryName: c.name, slug });
       if (inhibitRails) {
@@ -920,6 +953,8 @@ export default function HomeScreen() {
         }
       }
     }
+    // Categories too small for a rail of their own share one; their chips open the category page.
+    if (small.length > 0) out.push({ kind: "moreRail", products: small.slice(0, 2 * RAIL_LENGTH) });
     out.push({ kind: "endStamp" });
     return out;
   }, [
@@ -933,6 +968,7 @@ export default function HomeScreen() {
     tileCounts,
     inhibitTileCap,
     frequentlyBought,
+    deals,
     aisleRow,
     view,
     categories,
@@ -983,7 +1019,12 @@ export default function HomeScreen() {
   /** Chip press → scroll the feed so that category's header lands just under the sticky band (lyra / BP-10). */
   const handleChipSelect = useCallback((name: string) => {
     const index = listDataRef.current.findIndex((it) => it.kind === "sectionHeader" && it.categoryName === name);
-    if (index < 0) return;
+    if (index < 0) {
+      // A category without a rail of its own: open its page instead of doing nothing.
+      const slug = resolveCategorySlug(name, categoriesRef.current);
+      if (slug) router.push(`/category/${slug}`);
+      return;
+    }
     setHomeUi({ activeName: name });
     try {
       listRef.current
@@ -1119,6 +1160,10 @@ export default function HomeScreen() {
           );
         case "freqBought":
           return <ProductRail title="Frequently bought" accent={C.primary} products={item.products} testID="home-freq" />;
+        case "deals":
+          return <ProductRail title="Deals near you" accent={C.deal} products={item.products} testID="home-deals" />;
+        case "moreRail":
+          return <ProductRail title="More to explore" products={item.products} testID="home-more" />;
         case "aisles":
           return <AisleRow signature={item.signature} aisles={item.aisles} onSelect={handleAisleSelect} testID="home-aisles" />;
         case "trust":

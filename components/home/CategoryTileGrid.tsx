@@ -1,27 +1,24 @@
 // CategoryTileGrid — Home's "Shop by category" 4-column tile grid (CONTRACTS §4.18 · design/blinkit-parity §2.3 /
-// BP-09). Capped at 8 + an "All categories" tile so the first product rail stays within the first screen
+// BP-09). Capped at 7 + an "All categories" tile (two full rows) so the first product rail stays within the first screen
 // (speed-and-ease #17); the screen lifts the cap under `Dev_Home_inhibit_TileCap` by passing `capped={false}`.
 // Every tile press is navigation and therefore silent (CONTRACTS §8). Tile handlers are stable per category id,
 // so a Home re-render never re-renders a tile (MAP P13). No SoftPanel / doodles — the pastel tiles zone themselves.
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { Image } from "expo-image";
 import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { categoryFallbackIcon, categoryTint } from "../../constants/categoryTints";
 import { C } from "../../constants/colors";
 import { fontFamily, layout, motion, radius } from "../../constants/ui";
 import type { Category } from "../../lib/categoryService";
-import { cdnImage } from "../../lib/imageUrl";
 import { SectionHeader } from "../cards";
-import { PressableScale } from "../ui";
+import { CategoryArt, PressableScale } from "../ui";
 
 export type CategoryTileGridProps = {
   /** Categories that have products nearby, in display order. */
   categories: Category[];
   /** Optional product count per category id — read into the tile's accessibility label ("Dairy, 24 products"). */
   counts?: Record<string, number>;
-  /** true: first 8 + the "All categories" tile · false (`Dev_Home_inhibit_TileCap`): every category, no extra tile. */
+  /** true: first 7 + the "All categories" tile · false (`Dev_Home_inhibit_TileCap`): every category, no extra tile. */
   capped: boolean;
   /** Tile press (navigation — the screen pushes `/category/${slug}`). Keep it stable (`useCallback`). */
   onSelect: (category: Category) => void;
@@ -31,12 +28,9 @@ export type CategoryTileGridProps = {
   testID?: string;
 };
 
-/** Tiles shown while `capped` (two rows of four) before the "All categories" tile. */
-const TILE_CAP = 8;
-const TILE_IMAGE = 68;
-const TILE_GLYPH = 28;
-/** Rendered-width hint for `cdnImage` (68 pt tile ≈ 2.3×). */
-const TILE_IMAGE_WIDTH_HINT = 160;
+/** Tiles shown while `capped`; the "All categories" tile completes the second row of four. */
+const TILE_CAP = 7;
+const TILE_GLYPH = 30;
 
 // ─── Stable per-tile handlers ─────────────────────────────────────────────────
 // Module-level by design (card spec): one closure per category id, rebuilt only when `onSelect` changes identity, so
@@ -100,7 +94,7 @@ CategoryTileGrid.displayName = "CategoryTileGrid";
 
 // ─── Tiles ────────────────────────────────────────────────────────────────────
 
-/** 25 % column: 68 px tinted square (expo-image cover or the index-based fallback glyph) + 11/700 two-line label. */
+/** 25 % column: the category's art as a full-width square + a 12/600 two-line label. */
 const CategoryTile = React.memo(function CategoryTile({
   category,
   index,
@@ -114,7 +108,6 @@ const CategoryTile = React.memo(function CategoryTile({
   onPress: () => void;
   testID?: string;
 }) {
-  const uri = cdnImage(category.image_url, TILE_IMAGE_WIDTH_HINT);
   const label = count != null ? `${category.name}, ${count} ${count === 1 ? "product" : "products"}` : category.name;
 
   return (
@@ -128,22 +121,7 @@ const CategoryTile = React.memo(function CategoryTile({
       innerStyle={styles.tileInner}
       testID={testID}
     >
-      <View style={[styles.tileImage, { backgroundColor: categoryTint(index) }]}>
-        {uri ? (
-          <Image
-            source={{ uri }}
-            style={styles.tileImageFill}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            transition={motion.imageFade}
-            recyclingKey={category.id}
-            priority="low"
-            accessibilityIgnoresInvertColors
-          />
-        ) : (
-          <MaterialCommunityIcons name={categoryFallbackIcon(index)} size={TILE_GLYPH} color={C.primaryDark} />
-        )}
-      </View>
+      <CategoryArt id={category.id} name={category.name} imageUrl={category.image_url} index={index} glyphSize={TILE_GLYPH} />
       <Text style={styles.tileLabel} numberOfLines={2} maxFontSizeMultiplier={1.3}>
         {category.name}
       </Text>
@@ -151,7 +129,7 @@ const CategoryTile = React.memo(function CategoryTile({
   );
 });
 
-/** The ninth tile under the cap: `view-grid-outline` on `C.primaryXLight`, labelled "All categories". */
+/** The eighth tile under the cap: `view-grid-outline` on `C.primaryXLight`, labelled "All categories". */
 const AllCategoriesTile = React.memo(function AllCategoriesTile({ onPress, testID }: { onPress: () => void; testID?: string }) {
   return (
     <PressableScale
@@ -181,18 +159,15 @@ const styles = StyleSheet.create({
   // Tiles carry 4 px of their own horizontal padding, so the row pads 12 to land on the 16 px gutter.
   grid: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: layout.gutter - 4 },
   tile: { width: "25%" },
-  tileInner: { alignItems: "center", paddingHorizontal: 4, paddingVertical: 12, gap: 8, borderRadius: radius.xxl },
+  tileInner: { alignItems: "center", paddingHorizontal: 4, paddingVertical: 6, gap: 6, borderRadius: radius.card },
   tilePressed: { backgroundColor: C.border },
-  // Clips the cover image to r14; flat (no shadow), so the clip is safe on Android.
   tileImage: {
-    width: TILE_IMAGE,
-    height: TILE_IMAGE,
-    borderRadius: radius.xxl,
-    overflow: "hidden",
+    width: "100%",
+    aspectRatio: 1,
+    borderRadius: radius.card,
     alignItems: "center",
     justifyContent: "center",
   },
-  tileImageFill: { ...StyleSheet.absoluteFillObject },
   allTileImage: { backgroundColor: C.primaryXLight },
-  tileLabel: { fontFamily: fontFamily.bold, fontSize: 11, lineHeight: 14, color: C.text, textAlign: "center" },
+  tileLabel: { fontFamily: fontFamily.semibold, fontSize: 12, lineHeight: 15, color: C.text, textAlign: "center" },
 });

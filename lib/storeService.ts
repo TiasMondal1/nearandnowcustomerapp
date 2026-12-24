@@ -111,6 +111,8 @@ async function fetchProductIdsForStoreBatch(storeIds: string[], into: Set<string
       .select('master_product_id')
       .in('store_id', storeIds)
       .eq('is_active', true)
+      // Items the shop deleted: checkout refuses them, so they are never listed (2026-12-24).
+      .is('deleted_at', null)
       .order('id', { ascending: true })
       .range(from, from + PRODUCTS_PAGE_SIZE - 1);
 
