@@ -257,17 +257,26 @@ function markTransportError<E>(error: E): E {
  * (e.g. 'PRICE_CHANGED', 'ORDER_IN_PROGRESS'). Callers used to see only the message, so a failure the app could
  * have handled (refresh the prices and say so) ended in the generic "Order failed" alert.
  */
-const apiErrorInfo = new WeakMap<object, { status: number; code?: string }>();
+const apiErrorInfo = new WeakMap<object, { status: number; code?: string; productIds: string[] }>();
 
-function apiError(message: string, status: number, code: unknown): Error {
+function apiError(message: string, status: number, body: { code?: unknown; product_ids?: unknown }): Error {
   const error = new Error(message);
-  apiErrorInfo.set(error, { status, code: typeof code === 'string' ? code : undefined });
+  apiErrorInfo.set(error, {
+    status,
+    code: typeof body.code === 'string' ? body.code : undefined,
+    productIds: Array.isArray(body.product_ids) ? body.product_ids.filter((id): id is string => typeof id === 'string') : [],
+  });
   return error;
 }
 
 /** The server's error code for an error thrown by apiFetch, if it sent one. */
 export function getApiErrorCode(error: unknown): string | undefined {
   return error && typeof error === 'object' ? apiErrorInfo.get(error)?.code : undefined;
+}
+
+/** The products a refusal is about (checkout's 'ITEMS_UNAVAILABLE'); empty when the server named none. */
+export function getApiErrorProductIds(error: unknown): string[] {
+  return error && typeof error === 'object' ? (apiErrorInfo.get(error)?.productIds ?? []) : [];
 }
 
 /** The HTTP status for an error thrown by apiFetch on a failed response; undefined for offline/timeout. */
@@ -350,6 +359,7 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
         message?: unknown;
         error?: unknown;
         code?: unknown;
+        product_ids?: unknown;
         requestId?: unknown;
       };
       const message = String(body.message || body.error || `Request failed (${status})`);
@@ -373,7 +383,7 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
         // a 401 on a call made with no token at all just means "this needs auth",
         // not "your session died," and shouldn't force-clear/redirect a guest.
         if (token) onSessionExpired?.();
-        throw apiError('Session expired. Please log in again.', status, body.code);
+        throw apiError('Session expired. Please log in again.', status, body);
       } else if (status === 403) {
         // Previously always overridden with a generic "Access denied" string,
         // discarding whatever the backend actually said — including
@@ -387,14 +397,14 @@ export async function apiFetch<T>(path: string, options?: ApiFetchOptions): Prom
         if (token && message.toLowerCase().includes('suspended')) {
           onSessionExpired?.();
         }
-        throw apiError(message, status, body.code);
+        throw apiError(message, status, body);
       } else if (status === 404) {
-        throw apiError('Resource not found.', status, body.code);
+        throw apiError('Resource not found.', status, body);
       } else if (status >= 500) {
-        throw apiError(SERVER_ERROR_MESSAGE, status, body.code);
+        throw apiError(SERVER_ERROR_MESSAGE, status, body);
       }
 
-      throw apiError(message, status, body.code);
+      throw apiError(message, status, body);
     }
 
     return data as T;

@@ -4,6 +4,7 @@
  * 1. When an order request got no answer and the phone then went offline, the app said "Order failed: no internet".
  *    The order may exist, so checkout must get the error that makes it say "check My Orders".
  * 2. After one failed load, changing address showed "Couldn't load categories" before the new address had been tried.
+ * 3. An item no shop nearby sells any more was refused with "please try again", which could never work.
  */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
@@ -133,4 +134,73 @@ test("categories: Retry shows the skeleton, then the categories", async () => {
   assert.equal(s.shown(), "skeleton");
   await s.load();
   assert.equal(s.shown(), "categories");
+});
+
+// --- 3. Items no shop nearby sells any more -----------------------------------------------------------------------
+
+/** Sends a request through the app's real API client; the server answers with `status` and `body`. */
+async function refusal(status, body) {
+  const api = load("lib/apiClient.ts", {
+    "@react-native-async-storage/async-storage": { __esModule: true, default: {} },
+    "expo-constants": { __esModule: true, default: {} },
+    "expo-secure-store": {},
+    "./appExtra": { getNativeBuildNumber: () => "14" },
+    "./devFlags": { getDevFlag: (name) => (name === "Dev_Network_inhibit_ApiBaseUrl" ? "http://api.test" : 0) },
+    "./reportHandled": { reportRequestFailure: () => {} },
+  });
+  const realFetch = global.fetch;
+  global.fetch = async () => new Response(JSON.stringify(body), { status });
+  try {
+    const error = await api.apiFetch("/api/checkout/place", { method: "POST", auth: false }).then(assert.fail, (e) => e);
+    return { api, error };
+  } finally {
+    global.fetch = realFetch;
+  }
+}
+
+/** What the customer sees for a refused order, and what each button does to the cart. */
+async function refusedOrder(cart, body) {
+  const { api, error } = await refusal(400, body);
+  const alerts = [];
+  const { showUnavailableItems } = load("lib/unavailableItems.ts", {
+    "react-native": { Alert: { alert: (title, message, buttons = []) => alerts.push({ title, message, buttons }) } },
+    "../context/CartContext": {},
+    "./apiClient": api,
+  });
+  const removed = [];
+  const handled = showUnavailableItems(error, cart, (lines) => removed.push(...lines.map((l) => l.product_id)));
+  return { handled, alert: alerts[0], alerts, removed };
+}
+
+const line = (id, name) => ({ product_id: id, name, price: 10, quantity: 1 });
+const unavailable = (...ids) => ({ error: "Product(s) not available from any store near you: …", code: "ITEMS_UNAVAILABLE", product_ids: ids });
+
+test("unavailable: names the item and removes only that one", async () => {
+  const r = await refusedOrder([line("a", "Milk"), line("b", "Miniket Rice")], unavailable("b"));
+  assert.equal(r.handled, true);
+  assert.match(r.alert.message, /Miniket Rice/);
+  assert.doesNotMatch(r.alert.message, /Milk|try again/i);
+  assert.deepEqual(r.alert.buttons.map((b) => b.text), ["Keep in cart", "Remove item"]);
+  assert.deepEqual(r.removed, [], "nothing leaves the cart until the customer says so");
+  r.alert.buttons[1].onPress();
+  assert.deepEqual(r.removed, ["b"]);
+});
+
+test("unavailable: the whole cart suggests another address, not 'the rest of your cart'", async () => {
+  const r = await refusedOrder([line("a", "Milk"), line("b", "Rice")], unavailable("a", "b"));
+  assert.match(r.alert.message, /another address/);
+  assert.doesNotMatch(r.alert.message, /rest of your cart/);
+});
+
+test("unavailable: any other refusal is left to the usual alert", async () => {
+  const r = await refusedOrder([line("a", "Milk")], { error: "This coupon has expired", code: "COUPON" });
+  assert.equal(r.handled, false);
+  assert.equal(r.alerts.length, 0);
+});
+
+test("unavailable: checkout uses it before the 'please try again' alert", () => {
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../app/support/checkout.tsx"), "utf8");
+  const report = source.slice(source.indexOf("const reportPlaceFailure"), source.indexOf("const refreshCartPrices"));
+  assert.ok(report.includes("showUnavailableItems("));
+  assert.ok(report.indexOf("showUnavailableItems(") < report.indexOf("showOrderFailure("));
 });

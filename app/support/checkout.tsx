@@ -93,6 +93,8 @@ import { notePaymentConfirmed } from "../../lib/paymentConfirmedAt";
 import { allFeesWaived, getCachedProduct, getProductById } from "../../lib/productService";
 import { clearSavedPaymentMethodsCache } from "../../lib/razorpayService";
 import { useGstinVerification } from "../../lib/useGstinVerification";
+import { getNearbyProductFilter } from "../../lib/storeService";
+import { showUnavailableItems } from "../../lib/unavailableItems";
 import { getWalletBalance, payOrderWithWallet, peekWalletBalance } from "../../lib/walletService";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -156,9 +158,8 @@ function goToOrderConfirmation(orderId: string): void {
 
 /**
  * The two order-placement failures that keep a native Alert (W3 R2-F6 — kept on purpose): "verify your email" is a
- * confirmation that navigates to the profile, and a generic backend rejection ("Product(s) not available from any
- * store near you: <item, item, …>") carries a long, item-specific message that a toast would clamp to two lines —
- * it must stay readable in full so the customer knows which rows to fix.
+ * confirmation that navigates to the profile, and a generic backend rejection can carry a long message that a toast
+ * would clamp to two lines. Items that are no longer available have their own alert (lib/unavailableItems.ts).
  */
 function showOrderFailure(message: string): void {
   if (message.toLowerCase().includes("verify your email")) {
@@ -728,7 +729,8 @@ export default function CheckoutScreen() {
 
   // Why placing failed, said usefully. Prices that moved under the cart are refreshed here so the customer sees
   // the new total and can simply pay again; no answer from the server is reported as "check My Orders", because
-  // the order may exist. Everything else keeps the plain "Order failed" alert.
+  // the order may exist. Items no shop nearby sells any more are named, with a button that removes them. Everything
+  // else keeps the plain "Order failed" alert.
   const reportPlaceFailure = async (err: unknown, fallback: string) => {
     const code = getApiErrorCode(err);
     if (code === "PRICE_CHANGED") {
@@ -755,6 +757,18 @@ export default function CheckoutScreen() {
           { text: "Stay here", style: "cancel" },
         ],
       );
+      return;
+    }
+    const removeLines = (lines: CartItem[]) =>
+      lines.forEach((line, i) => cartActions.removeItem(line.product_id, { silent: i > 0 }));
+    if (showUnavailableItems(err, getCartSnapshot().items, removeLines)) {
+      feedback.error();
+      // The list of what shops nearby sell is out of date: ask again, so the item is not offered straight back.
+      if (location) {
+        getNearbyProductFilter(location.latitude, location.longitude, undefined, { force: true }).catch((error) =>
+          logSilentFailure("Refresh nearby products", error),
+        );
+      }
       return;
     }
     showOrderFailure(err instanceof Error ? err.message : fallback);
