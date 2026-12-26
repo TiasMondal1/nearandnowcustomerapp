@@ -597,13 +597,14 @@ export default function OrderDetailScreen() {
                   {item.name}
                 </Text>
                 <Text style={styles.itemUnit}>
-                  {formatMoney(item.price)}
-                  {item.unit ? ` / ${item.unit}` : ""}
+                  {item.unavailable ? "Unavailable" : `${formatMoney(item.price)}${item.unit ? ` / ${item.unit}` : ""}`}
                 </Text>
               </View>
               <View style={styles.itemRight}>
                 <Text style={styles.itemQty}>×{formatQuantityDisplay(item.quantity, isLooseOrderLine(item.quantity, item.unit), item.unit)}</Text>
-                <Text style={styles.itemTotal}>{formatMoney(item.price * item.quantity, { decimals: 2 })}</Text>
+                <Text style={[styles.itemTotal, item.unavailable && styles.itemTotalOff]}>
+                  {formatMoney(item.price * item.quantity, { decimals: 2 })}
+                </Text>
               </View>
             </View>
           ))}
@@ -858,6 +859,7 @@ const styles = StyleSheet.create({
   itemRight: { alignItems: "flex-end", gap: 2 },
   itemQty: { fontFamily: fontFamily.bold, fontSize: 12, color: C.textSub },
   itemTotal: { fontFamily: fontFamily.bold, fontSize: 14, color: C.text, fontVariant: ["tabular-nums"] },
+  itemTotalOff: { color: C.textLight, textDecorationLine: "line-through" },
 
   bill: { gap: 12 },
   billRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },

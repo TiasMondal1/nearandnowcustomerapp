@@ -202,6 +202,8 @@ export interface OrderItem {
   unit?: string;
   /** Checkout only: 'piece' = a loose item bought by the piece (the backend re-prices it). */
   sellBy?: 'piece';
+  /** No shop had it, so it was taken off the order: shown as such, never counted or billed. */
+  unavailable?: boolean;
 }
 
 export interface Order {
@@ -263,6 +265,9 @@ export interface CreateOrderInput {
 
 type BackendOrderItem = {
   product_id?: string | null;
+  master_product_id?: string | null;
+  /** 'unavailable' = no shop had it; it was taken off the order. */
+  item_status?: string | null;
   product_name?: string | null;
   unit_price?: number | string | null;
   quantity?: number | string | null;
@@ -303,6 +308,8 @@ type BackendCustomerOrder = {
   placed_at?: string | null;
   created_at?: string | null;
   store_orders?: BackendStoreOrder[] | null;
+  /** Lines no shop holds: still waiting for one, or dropped as unavailable. Never repeated in `store_orders`. */
+  unassigned_items?: BackendOrderItem[] | null;
 };
 
 function toNumber(val: unknown, fallback = 0) {
@@ -327,20 +334,19 @@ function extractMasterProductId(
 }
 
 function mapBackendOrder(order: BackendCustomerOrder): Order {
-  const items: OrderItem[] = [];
-  for (const so of order.store_orders || []) {
-    for (const it of so.order_items || []) {
-      items.push({
-        product_id: (it.product_id ?? undefined) || undefined,
-        master_product_id: extractMasterProductId(it.products),
-        name: String(it.product_name ?? ''),
-        price: toNumber(it.unit_price, 0),
-        quantity: toNumber(it.quantity, 0),
-        unit: (it.unit ?? undefined) || undefined,
-        image: (it.image_url ?? undefined) || undefined,
-      });
-    }
-  }
+  const cancelled = order.status === 'order_cancelled';
+  const lines = [...(order.store_orders || []).flatMap((so) => so.order_items || []), ...(order.unassigned_items || [])];
+  const items: OrderItem[] = lines.map((it) => ({
+    product_id: (it.product_id ?? undefined) || undefined,
+    master_product_id: it.master_product_id || extractMasterProductId(it.products),
+    name: String(it.product_name ?? ''),
+    price: toNumber(it.unit_price, 0),
+    quantity: toNumber(it.quantity, 0),
+    unit: (it.unit ?? undefined) || undefined,
+    image: (it.image_url ?? undefined) || undefined,
+    // Nothing of a cancelled order arrives, so singling lines out there would only confuse.
+    ...(it.item_status === 'unavailable' && !cancelled ? { unavailable: true } : {}),
+  }));
 
   return {
     id: order.id,
@@ -359,7 +365,7 @@ function mapBackendOrder(order: BackendCustomerOrder): Order {
     receiver_phone: order.receiver_phone || undefined,
     receiver_address: order.receiver_address || undefined,
     items,
-    items_count: items.length,
+    items_count: items.filter((it) => !it.unavailable).length,
     delivery_address: order.delivery_address || undefined,
     created_at: order.placed_at || order.created_at || new Date().toISOString(),
   };

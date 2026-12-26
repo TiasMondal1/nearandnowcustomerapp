@@ -71,11 +71,14 @@ export function snapshotKey(next: TrackingFullResponse): string {
   const stores = (order?.store_orders ?? [])
     .map((so) => `${so.id}:${so.status ?? ''}:${so.delivery_partner_id ?? ''}:${so.order_items?.length ?? 0}`)
     .join('|');
+  // Items no shop holds: one dropped as unavailable changes neither the order's status nor any store.
+  const unassigned = (order?.unassigned_items ?? []).map((it) => it.item_status ?? '').join('|');
   return [
     order?.status ?? '',
     order?.payment_status ?? '',
     order?.estimated_delivery_time ?? '',
     stores,
+    unassigned,
     next.statusHistory?.length ?? 0,
     order?.delivery_otp ?? '',
   ].join('#');

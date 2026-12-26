@@ -243,11 +243,14 @@ export default function TrackOrderScreen() {
   );
 
   const allItems = useMemo(() => {
-    const fromPayload = storeOrders.flatMap((so) => so.order_items || []);
+    const fromPayload = [...storeOrders.flatMap((so) => so.order_items || []), ...(order?.unassigned_items ?? [])];
     return fromPayload.length > 0 ? fromPayload : seedItems;
-  }, [storeOrders, seedItems]);
+  }, [storeOrders, order?.unassigned_items, seedItems]);
+  // A cancelled order lists what was ordered; on any other, items no shop had are shown but not counted.
+  const isDropped = (it: TrackingOrderItem) => it.item_status === "unavailable" && !isCancelled;
+  const itemCount = allItems.filter((it) => !isDropped(it)).length;
   // Never "0 items": an order always has lines, so a zero here means they have not arrived.
-  const itemsTitle = allItems.length > 0 ? `${allItems.length} ${allItems.length === 1 ? "item" : "items"}` : "Items";
+  const itemsTitle = itemCount > 0 ? `${itemCount} ${itemCount === 1 ? "item" : "items"}` : "Items";
 
   // ─── Handlers (navigation is silent; the result of an action plays feedback — CONTRACTS §8) ───
   const onRetry = useCallback(() => {
@@ -412,7 +415,7 @@ export default function TrackOrderScreen() {
             <View style={styles.itemsBody}>
               {allItems.length === 0 ? <Text style={styles.itemsEmpty}>No items to show</Text> : null}
               {allItems.map((it, idx) => (
-                <ItemRow key={`${it.product_name}-${idx}`} item={it} last={idx === allItems.length - 1} />
+                <ItemRow key={`${it.product_name}-${idx}`} item={it} unavailable={isDropped(it)} last={idx === allItems.length - 1} />
               ))}
               <View style={styles.totalRow}>
                 <Text style={styles.totalLabel}>Total</Text>
@@ -756,7 +759,7 @@ function SectionToggle({
   );
 }
 
-function ItemRow({ item, last }: { item: TrackingOrderItem; last: boolean }) {
+function ItemRow({ item, unavailable = false, last }: { item: TrackingOrderItem; unavailable?: boolean; last: boolean }) {
   return (
     <View style={[styles.itemRow, !last && styles.itemRowBorder]}>
       <View style={styles.flex1}>
@@ -764,12 +767,12 @@ function ItemRow({ item, last }: { item: TrackingOrderItem; last: boolean }) {
           {item.product_name}
         </Text>
         <Text style={styles.itemUnit}>
-          ₹{Number(item.unit_price).toFixed(2)} {item.unit ? `/ ${item.unit}` : ""}
+          {unavailable ? "Unavailable" : `₹${Number(item.unit_price).toFixed(2)} ${item.unit ? `/ ${item.unit}` : ""}`}
         </Text>
       </View>
       <View style={styles.itemRight}>
         <Text style={styles.itemQty}>×{item.quantity}</Text>
-        <Text style={styles.itemTotal}>₹{Math.round(Number(item.unit_price) * Number(item.quantity))}</Text>
+        <Text style={[styles.itemTotal, unavailable && styles.itemTotalOff]}>₹{Math.round(Number(item.unit_price) * Number(item.quantity))}</Text>
       </View>
     </View>
   );
@@ -987,6 +990,7 @@ const styles = StyleSheet.create({
   itemRight: { alignItems: "flex-end" },
   itemQty: { fontFamily: fontFamily.semibold, fontSize: 12, color: C.textSub },
   itemTotal: { fontFamily: fontFamily.bold, fontSize: 14, color: C.text, marginTop: 2, fontVariant: ["tabular-nums"] },
+  itemTotalOff: { color: C.textLight, textDecorationLine: "line-through" },
   totalRow: {
     flexDirection: "row",
     justifyContent: "space-between",

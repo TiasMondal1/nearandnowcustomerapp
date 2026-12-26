@@ -20,11 +20,14 @@ export interface TrackingOrderItem {
   unit_price: number;
   image_url?: string;
   unit?: string;
+  /** 'unavailable' = no shop had it; it was taken off the order. */
+  item_status?: string;
 }
 
 export interface TrackingStoreOrder {
   id: string;
-  store_id: string;
+  /** Null on the stand-in entry that holds the items while no shop has accepted yet. */
+  store_id: string | null;
   status?: string;
   delivery_partner_id?: string;
   order_items?: TrackingOrderItem[];
@@ -44,6 +47,8 @@ export interface TrackingOrder {
   delivery_longitude?: number;
   estimated_delivery_time?: string;
   store_orders?: TrackingStoreOrder[];
+  /** Items no shop holds: still waiting for one, or dropped as unavailable. Never repeated in `store_orders`. */
+  unassigned_items?: TrackingOrderItem[];
   /** 4-digit delivery verification PIN, generated when order is dispatched */
   delivery_otp?: string;
   /**

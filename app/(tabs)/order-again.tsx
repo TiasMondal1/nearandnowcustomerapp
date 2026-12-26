@@ -306,7 +306,7 @@ function pickLatestOrder(orders: Order[] | null): Order | null {
 }
 
 function buildLastOrderItem(order: Order, index: CatalogIndex, now: number): LastOrderItem {
-  const lines = order.items ?? [];
+  const lines = (order.items ?? []).filter((it) => !it.unavailable);
   const thumbs: string[] = [];
   for (const line of lines) {
     if (thumbs.length >= LAST_ORDER_THUMBS) break;

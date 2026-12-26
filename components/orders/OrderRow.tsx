@@ -171,7 +171,7 @@ function OrderRowBase({
 }: OrderRowProps) {
   const meta = getStatusMeta(order.order_status);
   const number = order.order_number || order.id.slice(0, 8).toUpperCase();
-  const items = order.items ?? [];
+  const items = (order.items ?? []).filter((it) => !it.unavailable);
   const count = items.length || order.items_count || 0;
   const names = items
     .map((it) => it.name)
